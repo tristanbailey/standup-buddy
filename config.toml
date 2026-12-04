@@ -1,0 +1,67 @@
+# Standup Buddy configuration. Times are 24h local time, "HH:MM".
+
+[you]
+name = ""                 # what your colleague calls you, e.g. "Tristan" (blank = no name)
+
+[colleague]
+name = "Sam"              # the faux manager / teammate asking the questions
+stakeholder = "the client"   # who Sam reports up to ("Priya", "the team", "the client")
+project = "the project"      # what you're working on together
+
+[day]
+weekdays = ["Mon", "Tue", "Wed", "Thu", "Fri"]
+end = "17:30"             # "end of day" used for the wrap-up countdown
+min_gap_minutes = 25      # never two prompts closer together than this
+snooze_minutes = 10
+# A prompt missed by more than this (laptop asleep, etc.) is dropped, not fired late.
+stale_after_minutes = 30
+
+# Each window fires `count` prompts at random times between start and end.
+# `kind` picks the question style: start, checkin, later, progress, wrapup, review.
+# Use a narrow window (e.g. 09:00-09:20) for "around a definite time".
+
+[[window]]
+kind = "start"
+start = "09:00"
+end = "09:20"
+count = 1
+
+[[window]]
+kind = "checkin"
+start = "09:45"
+end = "12:00"
+count = 2
+
+[[window]]
+kind = "later"
+start = "11:30"
+end = "12:30"
+count = 1
+
+[[window]]
+kind = "checkin"
+start = "13:30"
+end = "15:00"
+count = 1
+
+[[window]]
+kind = "progress"
+start = "14:30"
+end = "16:00"
+count = 1
+
+[[window]]
+kind = "wrapup"
+start = "16:15"
+end = "17:00"
+count = 2
+
+[[window]]
+kind = "review"
+start = "17:15"
+end = "17:35"
+count = 1
+
+[files]
+journal_dir = "journal"   # one markdown file per ISO week, e.g. journal/2026-W49.md
+tasks_file = "tasks.md"   # optional checklist: "- [ ] thing". Sam asks about open items.
