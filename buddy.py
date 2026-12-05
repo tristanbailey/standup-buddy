@@ -604,10 +604,16 @@ class Outcome:
     rewords: list[str] = field(default_factory=list)     # tasks to reword positively
     thoughts: list[str] = field(default_factory=list)    # nagging thoughts to handle
     notes: list[str] = field(default_factory=list)       # lines for the journal
+    suggested: list[str] = field(default_factory=list)   # tasks Claude spotted, to offer
+
+
+JUDGED_KINDS = ("start", "later", "progress", "wrapup", "checkin")
 
 
 def process_answer(cfg: Config, doubts: Doubts, kind: str, template: str, meta: dict,
-                   answer: str) -> Outcome:
+                   answer: str, judged: dict | None = None) -> Outcome:
+    """judged: Claude's reading of the answer (claude_writer.judge), used
+    instead of the regex heuristics for the follow-up decision when given."""
     out = Outcome()
     fields = prompts.fields_in(template)
     main = plain_text(answer)
@@ -647,10 +653,21 @@ def process_answer(cfg: Config, doubts: Doubts, kind: str, template: str, meta: 
         out.thoughts.insert(0, main)
 
     # One round of follow-ups, at most.
-    if kind in ("start", "later") and "neg_task" not in fields and prompts.lacks_when(main):
+    no_when = judged["needs_when"] if judged else prompts.lacks_when(main)
+    not_done = judged["not_done"] if judged else bool(main) and prompts.sounds_not_done(main)
+    if kind in ("start", "later") and "neg_task" not in fields and main and no_when:
         out.followups.append("when")
-    elif kind in ("progress", "wrapup", "checkin") and main and prompts.sounds_not_done(main):
+    elif kind in ("progress", "wrapup", "checkin") and main and not_done:
         out.followups += ["obstacle", "ifthen"]
+
+    # Tasks Claude spotted in the free text: offered, never added silently.
+    if judged:
+        have = {t.lower() for t in open_tasks(cfg)} | {t.lower() for t in new_tasks}
+        for t in judged.get("tasks", [])[:3]:
+            clean, _neg = prompts.positive(str(t))
+            if clean and clean.lower() not in have:
+                out.suggested.append(clean)
+                have.add(clean.lower())
     return out
 
 

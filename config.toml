@@ -166,3 +166,8 @@ model = "sonnet"          # sonnet, opus, haiku ...
 ab_split = 0.5            # share of prompts Claude writes; the rest use templates, to compare
 timeout_seconds = 90
 share_doubts = false      # also send your nagging thoughts (doubts.md, mind answers)?
+# Claude also reads each answer to decide the follow-up (no time in a plan?
+# not done yet?) and to spot tasks you mention, which it offers to add to your
+# list. Waits judge_wait_seconds at most, then uses the built-in rules.
+judge_followups = true
+judge_wait_seconds = 8

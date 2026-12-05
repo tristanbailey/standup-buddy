@@ -148,6 +148,7 @@ Set `enabled = true` under `[claude]` in `config.toml`. Sam's questions then com
 - **One conversation per day.** The first call of the day starts a session with the week so far from the journal. Later calls resume it and send only new entries, so Sam can follow a thread through the day.
 - **Same rules as the templates.** One short question, no "should/must", ask for a when and a first step. A reply that breaks these rules, a timeout, or a missing `claude` command means the usual template is used.
 - **A built-in comparison.** `ab_split = 0.5` has Claude write half the prompts. Journal entries it wrote are marked "Question written by Claude", so you can compare.
+- **Follow-ups and tasks.** With `judge_followups = true`, Claude also reads each answer (start, check-in, later, progress, wrap-up) to decide the follow-up: a plan with no time, or something not done yet. It also spots tasks you mention in passing and offers to add them (you can edit or decline). It waits at most `judge_wait_seconds` (8) with "Sam is reading…", then uses the built-in rules.
 - **Privacy.** Your journal answers and tasks are sent to Claude. Nagging thoughts (`doubts.md`, "mind" answers) are only sent with `share_doubts = true`.
 - **Kept separate.** The CLI runs in `.sam-claude/` with no tools, MCP servers or settings files, so it can only write text and its sessions stay out of your normal Claude Code history.
 

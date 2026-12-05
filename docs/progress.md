@@ -25,6 +25,47 @@ differently next time.
 
 ---
 
+## T-12: Claude makes the follow-up calls (2026-12-05)
+
+**What changed:**
+- With Claude mode on and `judge_followups = true`, pressing Send on a start/checkin/later/progress/wrapup answer runs a one-off `claude -p` (`claude_writer.Judge`).
+  - It returns `needs_when`, `not_done` and up to 3 `tasks`.
+  - `process_answer(..., judged=…)` uses those in place of `lacks_when`/`sounds_not_done`.
+  - Spotted tasks go into a new "suggest" stage, where you edit and Add them, or say No thanks.
+- The popup shows "Sam is reading…" while it waits. After `judge_wait_seconds` (8), or on any failure, the regex rules decide as before.
+- Journal entries note "Follow-ups chosen by Claude".
+
+**How I approached it:**
+- The key constraint was latency. Follow-ups appear in the same popup straight after Send, so unlike T-11 nothing can be written ahead. I kept the Tk loop free (`Popen`, polled with `root.after(250)`) and capped the wait.
+- Before committing, I ran five real answers through both the regex rules and Claude to see whether it was worth it:
+  - "Mostly, the date columns still come out as numbers": the regex missed *not done*; Claude caught it.
+  - "Writing tests. Oh and I must remember to renew the domain": Claude suggested "Renew the domain".
+  - It agreed with the regex where the regex was right ("Finish the parser" has no time; "Call the bank when they open at 2" has one).
+  - Five calls in parallel took 8 s.
+
+**Decisions:**
+- **Suggest tasks, never add them silently.** A wrong guess written into `tasks.md` would be clutter that Sam then nags about. Prefilling an editable box keeps the user in charge, at the cost of one extra click.
+- **A separate, unsaved call** (`--no-session-persistence`), not the day's writer conversation. Classification output would clutter Sam's thread, and the two shouldn't block each other.
+- **Same safety flags as T-11** (no tools, MCP or settings) and a conservative instruction ("when unsure, say false").
+- **Judging lives in `process_answer`** through an optional dict, so the rule logic, including the "one round of follow-ups" limit, stays in one tested place. `ui.py` only waits and passes it through.
+- **Obligation words are stripped from suggestions** with the existing `prompts.positive`, and tasks already on the list or just added with `+` are filtered out.
+- **On by default when Claude mode is on.** It's only useful with Claude, and it degrades to the old behaviour.
+
+**Checked:**
+- 24 tests pass, 2 new: judged follow-ups override the regex both ways, suggestions are cleaned and de-duplicated, `+` tasks aren't repeated, judgement parsing, and the command is unsaved.
+- 5 real calls compared with the regex (above).
+- *Not verified:* the waiting stage and suggest stage in a real popup.
+
+**Reflection:**
+- Comparing against the regex on real-sounding answers was quick and answered "is this worth 4–8 s?" better than guessing. The "Mostly…" case is exactly the kind of answer the WOOP follow-up is for.
+- Claude also suggested "Email Priya the draft" when it was part of today's plan, not a separate task. Harmless with the suggest-and-confirm design, but it's why silent adding would have been wrong.
+
+**Follow-ups:**
+- If the wait feels long in practice, try `model = "haiku"` for the judge only (a separate `judge_model` setting).
+- T-05's comparison could also compare judged vs regex follow-ups, using the journal note.
+
+---
+
 ## T-06: Friday week review (2026-12-05)
 
 **What changed:**

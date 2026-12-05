@@ -48,6 +48,20 @@ CONTROLLING_RE = re.compile(r"\b(should|must|have to|has to|need to|needs to|oug
 FAIL_COOLDOWN = timedelta(minutes=10)
 
 
+JUDGE_SYSTEM = """You read one reply to a short check-in from a colleague and fill in three fields. \
+Be conservative: when unsure, say false or give no tasks.
+- needs_when: true only if the reply is a plan (what they'll do) and says nothing about when they'll start \
+(no time, no "now", "next", "after lunch", "first thing", "once X is done" and so on).
+- not_done: true if the reply says the thing asked about isn't finished, is stuck, slipped or is behind.
+- tasks: concrete things they say they'll need to do later that aren't on their list already, as short \
+imperative phrases ("Email Priya the draft"). At most 3. Empty if none, and never the thing they're doing now."""
+
+JUDGE_SCHEMA = {"type": "object",
+                "properties": {"needs_when": {"type": "boolean"}, "not_done": {"type": "boolean"},
+                               "tasks": {"type": "array", "items": {"type": "string"}}},
+                "required": ["needs_when", "not_done", "tasks"], "additionalProperties": False}
+
+
 @dataclass
 class ClaudeSettings:
     enabled: bool = False
@@ -56,6 +70,8 @@ class ClaudeSettings:
     ab_split: float = 0.5        # share of prompts Claude writes; the rest use templates
     timeout: int = 90            # seconds before a call is given up
     share_doubts: bool = False   # send nagging thoughts (doubts.md) to Claude?
+    judge: bool = True           # let Claude decide follow-ups and spot tasks in answers
+    judge_wait: float = 8.0      # seconds to wait for that before using the regex rules
 
     @classmethod
     def from_raw(cls, raw: dict) -> "ClaudeSettings":
@@ -63,7 +79,9 @@ class ClaudeSettings:
                    model=raw.get("model", "sonnet"),
                    ab_split=min(1.0, max(0.0, float(raw.get("ab_split", 0.5)))),
                    timeout=int(raw.get("timeout_seconds", 90)),
-                   share_doubts=bool(raw.get("share_doubts", False)))
+                   share_doubts=bool(raw.get("share_doubts", False)),
+                   judge=bool(raw.get("judge_followups", True)),
+                   judge_wait=float(raw.get("judge_wait_seconds", 8)))
 
 
 # ---------------------------------------------------------------------------
@@ -246,6 +264,52 @@ def check_reply(reply: dict, offers: dict) -> tuple[dict | None, str]:
     return {"message": message, "template": template, "about": about}, ""
 
 
+def judge_command(s: ClaudeSettings, kind: str, question: str, answer: str, tasks: list[str]) -> list[str]:
+    """One-off call (not part of the day's conversation, not saved)."""
+    prompt = (f"Kind of check-in: {kind} ({KIND_HINTS[kind]})\nQuestion: {question}\nReply: {answer}\n"
+              "Already on their list:\n" + ("\n".join(f"- {t}" for t in tasks[:20]) or "(nothing)"))
+    return [s.command, "-p", prompt, "--no-session-persistence",
+            "--output-format", "json", "--model", s.model,
+            "--tools", "", "--strict-mcp-config", "--disable-slash-commands", "--setting-sources", "",
+            "--system-prompt", JUDGE_SYSTEM, "--json-schema", json.dumps(JUDGE_SCHEMA)]
+
+
+def parse_judgement(stdout: str) -> dict | None:
+    reply, _why = parse_output(stdout)
+    if not reply or not isinstance(reply.get("needs_when"), bool) or not isinstance(reply.get("not_done"), bool):
+        return None
+    tasks = [str(t).strip() for t in reply.get("tasks") or [] if str(t).strip()]
+    return {"needs_when": reply["needs_when"], "not_done": reply["not_done"],
+            "tasks": [t for t in tasks if len(t) <= 120][:3]}
+
+
+class Judge:
+    """A background `claude -p` reading one answer; poll() until done."""
+
+    def __init__(self, s: ClaudeSettings, cwd, kind: str, question: str, answer: str, tasks: list[str]):
+        self.started = datetime.now()
+        self.wait = s.judge_wait
+        cwd.mkdir(exist_ok=True)
+        try:
+            self.proc = subprocess.Popen(judge_command(s, kind, question, answer, tasks), cwd=cwd,
+                                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        except OSError:
+            self.proc = None
+
+    def poll(self) -> tuple[bool, dict | None]:
+        """(finished, judgement). Gives up (None) after judge_wait seconds."""
+        if self.proc is None:
+            return True, None
+        if self.proc.poll() is None:
+            if (datetime.now() - self.started).total_seconds() < self.wait:
+                return False, None
+            self.proc.kill()
+            self.proc.communicate()
+            return True, None
+        out, _err = self.proc.communicate()
+        return True, parse_judgement(out) if self.proc.returncode == 0 else None
+
+
 # ---------------------------------------------------------------------------
 # The background writer, driven from the Tk tick loop
 # ---------------------------------------------------------------------------
@@ -263,6 +327,12 @@ class ClaudeWriter:
 
     def available(self) -> bool:
         return self.s.enabled and shutil.which(self.s.command) is not None
+
+    def judge(self, kind: str, question: str, answer: str) -> Judge | None:
+        """Start Claude reading an answer, if that's switched on."""
+        if not (self.available() and self.s.judge and kind in buddy.JUDGED_KINDS and answer.strip()):
+            return None
+        return Judge(self.s, self.dir, kind, question, answer, buddy.open_tasks(self.cfg))
 
     # -- called every tick ----------------------------------------------------
     def ensure(self, schedule: list[dict], now: datetime) -> None:

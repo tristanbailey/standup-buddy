@@ -12,7 +12,7 @@ from datetime import datetime, timedelta
 
 import prompts
 from buddy import (KIND_LABEL, week_summary, Config, Doubts, State, append_entry, build_context,
-                   default_park_time, log_event, parse_clock, plain_text, process_answer,
+                   add_tasks, default_park_time, log_event, parse_clock, plain_text, process_answer,
                    ready_to_ask, rename_task, snippet)
 from claude_writer import ClaudeSettings, ClaudeWriter
 from idle import idle_seconds
@@ -65,6 +65,11 @@ class Card:
 
     def close(self) -> None:
         self.win.destroy()
+
+    def waiting(self, message: str) -> None:
+        self.clear()
+        tk.Label(self.body, text=message, fg="#666", font=(FONT, 12), anchor="w").pack(fill="x", pady=20)
+        self._show()
 
     # -- a question with a text box ---------------------------------------
     def question(self, message: str, buttons: list[tuple[str, object]], *,
@@ -283,10 +288,29 @@ class App:
         def send() -> None:
             answer = card.text()
             pairs.append((message, answer))
-            o = process_answer(self.cfg, self.doubts, kind, template, meta, answer)
+            judge = self.writer.judge(kind, message, plain_text(answer))
+            if judge is None:
+                handle(answer, None)
+                return
+            card.waiting(f"{self.cfg.boss} is reading\u2026")
+
+            def check() -> None:
+                done, judged = judge.poll()
+                if not done:
+                    self.root.after(250, check)
+                    return
+                if judged:
+                    notes.append("Follow-ups chosen by Claude")
+                handle(answer, judged)
+            self.root.after(250, check)
+
+        def handle(answer: str, judged: dict | None) -> None:
+            o = process_answer(self.cfg, self.doubts, kind, template, meta, answer, judged)
             notes.extend(o.notes)
             queue.extend(("followup", f) for f in o.followups)
             queue.extend(("reword", t) for t in o.rewords)
+            if o.suggested:
+                queue.append(("suggest", o.suggested))
             queue.extend(("thought", t) for t in o.thoughts)
             next_stage()
 
@@ -353,6 +377,19 @@ class App:
                 card.question(q, [("Save", sent), ("Keep as is", next_stage)], prefill=arg,
                               hint="Say what you'll do, e.g. “Check Slack at 12 and 4” "
                                    "instead of “Stop checking Slack”.", on_escape=next_stage)
+            elif what == "suggest":  # tasks Claude spotted in the answer
+                def add() -> None:
+                    items = [prompts.positive(l.strip(" -*\u2022"))[0] for l in card.text().splitlines()]
+                    items = [i for i in items if i]
+                    if items:
+                        add_tasks(self.cfg, items)
+                        notes.append("Added task" + ("s" if len(items) > 1 else "") + ": "
+                                     + ", ".join(f"\u201c{t}\u201d" for t in items))
+                    next_stage()
+                card.question("Sounds like there's something for your list. Want to add it?",
+                              [("Add", add), ("No thanks", next_stage)], prefill="\n".join(arg),
+                              hint="One task per line. Edit or delete any you don't want.",
+                              on_escape=next_stage)
             else:  # a thought from a "?" line or a mind question
                 def done(res) -> None:
                     if res:

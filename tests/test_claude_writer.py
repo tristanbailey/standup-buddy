@@ -86,6 +86,35 @@ class ClaudeWriterTest(unittest.TestCase):
         self.assertIn("Never bring up work", sp)
         self.assertNotIn("You report to", sp)
 
+    def test_judgement_drives_followups_and_suggests_tasks(self):
+        d = Doubts(self.cfg.doubts_file)
+        # The regex sees no time in "Finish the parser"; Claude reads it as needing none here.
+        base = buddy.process_answer(self.cfg, d, "start", "x", {}, "Finish the parser")
+        self.assertEqual(base.followups, ["when"])
+        judged = {"needs_when": False, "not_done": False,
+                  "tasks": ["Need to email Priya the draft", "Draft proposal", "Book the venue"]}
+        o = buddy.process_answer(self.cfg, d, "start", "x", {}, "Finish the parser", judged)
+        self.assertEqual(o.followups, [])
+        # Obligation words stripped, tasks already on the list left out.
+        self.assertEqual(o.suggested, ["Email Priya the draft", "Book the venue"])
+        o = buddy.process_answer(self.cfg, d, "progress", "x", {}, "Going fine",
+                                 {"needs_when": False, "not_done": True, "tasks": []})
+        self.assertEqual(o.followups, ["obstacle", "ifthen"])
+        # A "+" task isn't suggested again.
+        o = buddy.process_answer(self.cfg, d, "checkin", "x", {}, "Coding\n+ Book the venue",
+                                 {"needs_when": False, "not_done": False, "tasks": ["Book the venue"]})
+        self.assertEqual(o.suggested, [])
+
+    def test_parse_judgement(self):
+        ok = json.dumps({"subtype": "success", "is_error": False,
+                         "structured_output": {"needs_when": True, "not_done": False, "tasks": [" A ", "", "B"]}})
+        self.assertEqual(cw.parse_judgement(ok), {"needs_when": True, "not_done": False, "tasks": ["A", "B"]})
+        bad = json.dumps({"subtype": "success", "is_error": False, "structured_output": {"tasks": []}})
+        self.assertIsNone(cw.parse_judgement(bad))
+        cmd = cw.judge_command(self.s, "start", "Plan?", "Parser", ["Draft proposal"])
+        self.assertIn("--no-session-persistence", cmd)
+        self.assertIn("Draft proposal", cmd[2])
+
     def test_prepared_goes_stale_after_an_answer(self):
         state = buddy.State(self.cfg)
         state.data["date"] = "2026-12-04"
