@@ -71,7 +71,7 @@ Edit `config.toml` first. Set your name, the colleague's name, who they report t
 
 ### Start it automatically at login
 
-**macOS:** save this as `~/Library/LaunchAgents/com.standup-buddy.plist`, fix the paths, then run `launchctl load` on it:
+**macOS:** save this as `~/Library/LaunchAgents/com.standup-buddy.plist`. Replace `YOU` with your username, and the Python path with the output of `which python3` (`/opt/homebrew/bin/python3` on Apple Silicon Homebrew, `/usr/local/bin/python3` on Intel). launchd starts jobs with a bare `PATH`, so add the folder that holds `claude` (`dirname $(which claude)`) if you use the Claude mode.
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -82,10 +82,25 @@ Edit `config.toml` first. Set your name, the colleague's name, who they report t
     <string>/opt/homebrew/bin/python3</string>
     <string>/Users/YOU/standup-buddy/buddy.py</string>
   </array>
+  <key>WorkingDirectory</key><string>/Users/YOU/standup-buddy</string>
+  <key>EnvironmentVariables</key><dict>
+    <key>PATH</key><string>/Users/YOU/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+  </dict>
+  <key>StandardOutPath</key><string>/Users/YOU/Library/Logs/standup-buddy.log</string>
+  <key>StandardErrorPath</key><string>/Users/YOU/Library/Logs/standup-buddy.log</string>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
 </dict></plist>
 ```
+
+Then load it, and check it's running (look for a `pid`):
+
+```bash
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.standup-buddy.plist
+launchctl print gui/$(id -u)/com.standup-buddy | grep -E "state|pid"
+```
+
+To reload after editing the file, run `launchctl bootout gui/$(id -u)/com.standup-buddy` first. If it won't start, check `~/Library/Logs/standup-buddy.log`.
 
 **Windows:** press Win+R and enter `shell:startup`. In that folder, create a shortcut to `pythonw.exe C:\path\to\standup-buddy\buddy.py`. Using `pythonw` means no console window opens.
 
