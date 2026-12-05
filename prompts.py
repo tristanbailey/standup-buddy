@@ -1,4 +1,4 @@
-"""Prompt bank and composer.
+"""Prompt bank, follow-ups and wording helpers.
 
 Every prompt is built from three parts, each picked at random:
 
@@ -7,12 +7,19 @@ Every prompt is built from three parts, each picked at random:
 Templates use a tiny grammar so one line yields many phrasings:
 
     [a|b|c]      pick one alternative at random (may be nested)
-    {field}      fill from context: name, boss, stakeholder, project,
-                 plan, doing, later, task, mins_left, day, period
+    {field}      fill from context (see FIELDS below)
 
 A template that mentions a field the context doesn't have (e.g. {plan}
-before you've told your colleague a plan) is simply skipped, so the
-colleague only "remembers" things you actually said.
+before you've said what the plan is) is skipped, so Sam only "remembers"
+things you actually said.
+
+Why the questions are shaped the way they are (see README "Research"):
+  * "when / first step" questions turn intentions into if-then plans.
+  * Early in the day Sam points at what's already moving; late in the day
+    at what's left (Koo & Fishbach's small-area effect).
+  * Sam needs your part ("I'm waiting on your bit") rather than telling you
+    what you should do: supportive, not controlling, wording.
+  * After a miss, Sam welcomes you back without guilt.
 """
 
 from __future__ import annotations
@@ -21,26 +28,34 @@ import random
 import re
 import string
 
+FIELDS = """name boss stakeholder project day mins_left plan doing later task
+neg_task rated_doubt likely top_doubt top_count""".split()
+
+# Fields that refer to something you said or wrote: templates using them are
+# picked more often, because they make Sam feel like they're paying attention.
+MEMORY_FIELDS = {"plan", "doing", "later", "task", "neg_task", "rated_doubt", "top_doubt"}
+
 # ---------------------------------------------------------------------------
 # Questions, grouped by kind. Kinds map to the schedule windows in config.toml.
 # ---------------------------------------------------------------------------
 
 QUESTIONS: dict[str, list[str]] = {
-    # First thing: get a commitment the rest of the day can refer back to.
+    # First thing: get a commitment, with a when and a first step.
     "start": [
-        "What's the [one thing|main thing|big one] you want [done|landed|shipped] by end of day?",
-        "What are you [picking up|tackling|starting with] this morning, and [why that first|what does done look like]?",
+        "What's the [one thing|main thing|big one] you want [done|landed|shipped] by end of day? When will you start on it?",
+        "What are you [picking up|tackling|starting with] this morning, and what's the [very first|first concrete] step?",
         "If today only went one way, what would you [want to have finished|be able to show me] by [five|close of play|the end of the day]?",
-        "What's on [your plate|the list] today? Give me the [short|rough] version.",
-        "How are you going to [split|carve up] today? What [gets your best hours|goes first]?",
-        "What would make today a [good|solid|win of a] day from your side?",
-        "Anything [blocking you|in your way|you're waiting on] before you [can get going|start]? And what's the first [real|concrete] task?",
-        "I've got [{task}|a few things] [on my radar|on my list] for you — what are you [committing to|aiming at] today?",
+        "What's on [your plate|the list] today? Give me the [short|rough] version, and what goes first.",
+        "How are you going to [split|carve up] today? What [gets your best hours|goes first], and when?",
+        "What's already [moving|in motion] from yesterday that you can build on?",
+        "Anything [in your way|you're waiting on] before you [can get going|start]? And what's the first [real|concrete] task?",
+        "I've got [{task}|a few things] [on my radar|on my list] for you. What are you [committing to|aiming at] today, and when will you [start|get to it]?",
+        "{neg_task} is written as something to avoid. What will you [actually do|do instead] today?",
     ],
-    # Mid-session pulse: what are you actually doing right now?
+    # Mid-session pulse: what are you doing right now?
     "checkin": [
         "What are you [working on|in the middle of|focused on] [right now|at the moment]?",
-        "Quick [pulse|check|one] — what's [on your screen|in front of you] [right now|just now]?",
+        "Quick [pulse|check|one]: what's [on your screen|in front of you] [right now|just now]?",
         "How's it going? What [have you got open|are you deep in]?",
         "[Where are you at|What's the status]? [Just|Only] a line is fine.",
         "What did the last [half hour|hour or so|stretch] [go on|get spent on]?",
@@ -48,47 +63,87 @@ QUESTIONS: dict[str, list[str]] = {
         "Is what you're doing now [moving|getting you closer to] {plan}? [How|In what way]?",
         "How's {doing} [coming along|going]? [Nearly there|Stuck anywhere]?",
         "If I [walked over|looked over your shoulder] right now, what would I see you [doing|working on]?",
+        "What have you [already|] [got moving|made progress on] [this morning|so far] that I can [tell {stakeholder} about|mention]?",
     ],
-    # What's next / later: get them to name and schedule the next thing.
+    # What's next / later: name it and give it a time.
     "later": [
-        "What [needs to happen|do you need to do] [later today|this afternoon|after this]?",
+        "What [needs to happen|do you need to do] [later today|this afternoon|after this]? When will you [start|pick it up]?",
         "What's [next up|the next thing] once you're [done with|past] {doing}? When will you [start|get to] it?",
-        "When are you going to [get to|fit in] {task}? [Today|Tomorrow|This week]?",
-        "What [have you been putting off|keeps slipping] that we should [pin a time on|schedule]?",
-        "What's the [one|single] thing you [need|want] to [remember|not drop] for later?",
+        "When are you going to [get to|fit in] {task}? [Today|Tomorrow|This week]? What's the first step?",
+        "What [have you been putting off|keeps slipping] that we [could|can] [pin a time on|schedule]?",
+        "What's the [one|single] thing you [need|want] to [remember|not drop] for later? When will you do it?",
         "How [are you planning to|will you] [use|spend] the [rest of the day|next couple of hours]?",
         "Anything [you need from someone else|you're waiting on] before you can [move on|do the next bit]? When will you [chase it|follow up]?",
+        "How would you put {neg_task} as something you'll [do|get done], not something to avoid?",
     ],
     # Accountability: did the thing get finished?
     "progress": [
         "[This morning|Earlier] you said {plan}. [How's that going|Where are you with that|Is that done]?",
         "Did {task} [get finished|get done|land]? If not, [what's left|what's in the way]?",
         "What have you [actually|properly] finished since we last spoke?",
-        "[Honest answer|Be straight with me] — are you on track for today, ahead, or behind? [What would you change|What needs to give]?",
+        "[Honest answer|Be straight with me]: are you on track for today, ahead, or behind? [What would you change|What needs to give]?",
         "Of what you planned, what's [done|ticked off], and what's [at risk|wobbling]?",
-        "You mentioned {later} — has that [happened|started] yet? When will it?",
+        "You mentioned {later}. Has that [happened|started] yet? When will it?",
         "What's the [smallest|next] [step|chunk] you could finish in the next [30 minutes|half hour|hour]?",
         "How [close|far] is {doing} from [done|finished|something I can look at]?",
     ],
-    # End-of-day push: urgency, close things out.
+    # End-of-day push: what's left, close things out.
     "wrapup": [
-        "About {mins_left} minutes [left|to go] today. What can you [close out|finish|get over the line] before then?",
-        "[Clock's ticking|Home stretch|Last push] — what's the [one thing|last thing] you can [finish|ship] in the next {mins_left} minutes?",
+        "About {mins_left} minutes [left|to go] today. What's [left|still open] that you can [close out|finish|get over the line]?",
+        "[Clock's ticking|Home stretch|Last push]. What's the [one thing|last thing] you can [finish|ship] in the next {mins_left} minutes?",
         "Can {plan} [still|realistically] get done today? If not, what's the [cut-down|smallest useful] version you could [finish|send me] now?",
-        "[Let's land something|Let's not leave things half done]. What [are you wrapping up|will you finish] before you [stop|log off]?",
+        "[Let's land something|Let's not leave things half done]. What's left [to finish|to wrap up] before you [stop|log off]?",
         "Is {task} [going to make it|finishable] today, or should we [move it|push it] to tomorrow?",
-        "What would you [need to finish|have to wrap up] in the next {mins_left} minutes for today to feel [done|like a win]?",
+        "What's left between you and [a finished day|calling it done]? Just the [remaining|last] bits.",
         "What's [half-done|open] that you could [tidy up|close off] [quickly|in a few minutes] before the end of the day?",
     ],
-    # End of day: celebrate and record achievements.
+    # End of day: celebrate, reflect, reality-check the day's worries.
     "review": [
         "What did you [achieve|get done|finish] today? [Brag a little|Don't undersell it].",
-        "[Before you go|Wrapping up] — what [went well|got done] today, and what's [carrying over|rolling to tomorrow]?",
+        "[Before you go|Wrapping up]: what [went well|got done] today, and what's [carrying over|rolling to tomorrow]?",
         "What can I [tell {stakeholder}|put in the update] about today?",
         "What's the [first thing|one thing] you'll [pick up|do] tomorrow [morning|]?",
         "How did today [compare to|stack up against] {plan}?",
         "What [moved forward|got better] today because of you?",
-        "Anything [unfinished|still open] I should know about? When will it [get done|land]?",
+        "What worked today, and what would you do [differently|another way] tomorrow?",
+        "What did you learn today that [makes tomorrow easier|you'd tell yourself this morning]?",
+        "Earlier you rated {rated_doubt} as {likely}/10 likely. What actually happened?",
+        "[Quick reality check|One more thing]: {rated_doubt}. Did it [happen|come true]? How bad was it really?",
+    ],
+    # What's taking up space in your head?
+    "mind": [
+        "What's [taking up space|rattling around] in your head [right now|at the moment]?",
+        "Anything [nagging at you|bugging you] that's not on the task list?",
+        "What's the thought that keeps [pulling you away|interrupting you] today?",
+        "Is there a [worry|doubt] [sitting in the background|getting in the way] of the work right now?",
+        "What's [making this harder|slowing you down] that isn't the work itself?",
+        "{top_doubt} has come up {top_count} times now. Is it worth [booking ten minutes|setting aside some time] to deal with it properly?",
+    ],
+}
+
+# Follow-up questions, asked in the same popup after certain answers.
+FOLLOWUPS: dict[str, list[str]] = {
+    # After a plan with no time in it: make it an if-then plan.
+    "when": [
+        "When [exactly|roughly] will you start, and what's the first thing you'll [open|do]?",
+        "Nice. [What time|When] are you [starting|kicking that off], and what's [step one|the first step]?",
+        "Give it a when: \"[When|After] ___, I'll ___.\"",
+    ],
+    # After a "not yet": find the obstacle (WOOP).
+    "obstacle": [
+        "No problem. What [got in the way|held it up]?",
+        "[Fair enough|That happens]. What's [the main thing|the thing] in the way?",
+        "What [slowed it down|stopped it] today: the work, [something else|other people], or something in your head?",
+    ],
+    # After the obstacle: make a plan for it.
+    "ifthen": [
+        "If that [comes up|happens] again, what will you do?",
+        "What's your [move|plan] next time that [shows up|gets in the way]?",
+    ],
+    # Turn a negatively-phrased task into an action.
+    "reword": [
+        "{task_text} is about what not to do. What will you do instead?",
+        "How would you put {task_text} as something you'll do?",
     ],
 }
 
@@ -96,19 +151,26 @@ QUESTIONS: dict[str, list[str]] = {
 OPENERS: dict[str, list[str]] = {
     "any": [
         "Hey{comma_name}.", "Hi{comma_name}.", "Quick one{comma_name}.",
-        "[Got a sec|Got a minute]{comma_name}?", "Checking in.", "{boss} here.",
+        "[Got a sec|Got a minute]{comma_name}?", "Checking in.",
     ],
     "start": ["Morning{comma_name}!", "[Happy|Good] {day}{comma_name}.", "Right, new day."],
-    "wrapup": ["[Nearly|Almost] [time|there]{comma_name}.", "Heads up — the day's nearly done."],
+    "wrapup": ["[Nearly|Almost] [time|there]{comma_name}.", "Heads up: the day's nearly done."],
     "review": ["[Nice work today|That's a wrap]{comma_name}.", "[Before you shut the laptop|Before you head off]..."],
+    "mind": ["[Different kind of question|Not about the work]{comma_name}.", "Hey{comma_name}."],
+    # After a skipped or missed check-in: no guilt, just restart.
+    "returning": [
+        "[No worries about earlier|Missed you earlier, no problem]{comma_name}.",
+        "[Fresh start|Clean slate] from here.",
+        "Let's [pick it back up|get going again].",
+    ],
 }
 
-# Optional last sentence: reminds you someone is relying on the work.
+# Optional last sentence: someone is relying on your part.
 STAKES: dict[str, list[str]] = {
     "any": [
         "I'm [pulling together|writing] the update for {stakeholder} [later|this afternoon].",
         "{stakeholder} [asked me|was asking] how {project} is going.",
-        "I want to [make sure|check] we're not [stuck|blocked] on anything.",
+        "Your bit is [the part I'm waiting on|what the next step hangs on].",
         "[Just|Only] want to keep {project} moving.",
         "I [need to|have to] [plan|line up] what I'm doing around it.",
     ],
@@ -149,33 +211,38 @@ def _pick(pool: list[str], ctx: dict, rng: random.Random, avoid: set[str]) -> st
     choices = fresh or options
     if not choices:
         return None
-    # Prefer templates that reference what you said earlier: they make the
-    # colleague feel like they're paying attention.
-    weights = [3 if fields_in(t) & {"plan", "doing", "later", "task"} else 1 for t in choices]
+    weights = [3 if fields_in(t) & MEMORY_FIELDS else 1 for t in choices]
     return rng.choices(choices, weights=weights)[0]
+
+
+def render(template: str, ctx: dict, rng: random.Random) -> str:
+    values = {k: v for k, v in ctx.items() if v is not None}
+    values.setdefault("comma_name", f", {ctx['name']}" if ctx.get("name") else "")
+    return _tidy(_cap(expand(template, rng).format(**values)))
 
 
 def compose(kind: str, ctx: dict, rng: random.Random | None = None,
             recent: list[str] | None = None) -> tuple[str, str]:
-    """Return (message, question_template). The template id is stored so the
-    same question isn't asked again soon."""
+    """Return (message, question_template). The template is remembered so the
+    same question isn't asked again soon, and so the app knows what it asked
+    about (a task, a doubt...)."""
     rng = rng or random.Random()
     avoid = set(recent or [])
     ctx = dict(ctx)
     ctx["comma_name"] = f", {ctx['name']}" if ctx.get("name") else ""
 
-    question = _pick(QUESTIONS[kind], ctx, rng, avoid)
-    if question is None:  # should not happen: every kind has field-free templates
-        question = QUESTIONS[kind][0]
+    question = _pick(QUESTIONS[kind], ctx, rng, avoid) or QUESTIONS[kind][0]
 
     parts = []
-    if rng.random() < 0.55:
-        pool = OPENERS[kind] if kind in ("start", "review") else OPENERS["any"] + OPENERS.get(kind, []) * 2
+    if ctx.get("returning"):
+        parts.append(rng.choice(OPENERS["returning"]))
+    elif rng.random() < 0.55:
+        pool = OPENERS[kind] if kind in ("start", "review", "mind") else OPENERS["any"] + OPENERS.get(kind, []) * 2
         opener = _pick(pool, ctx, rng, set())
         if opener:
             parts.append(opener)
     parts.append(question)
-    stakes_chance = {"wrapup": 0.6, "review": 0.35}.get(kind, 0.25)
+    stakes_chance = {"wrapup": 0.6, "review": 0.35, "mind": 0.0}.get(kind, 0.25)
     if rng.random() < stakes_chance:
         stake = _pick(STAKES["any"] + STAKES.get(kind, []) * 2, ctx, rng, set())
         if stake:
@@ -184,6 +251,68 @@ def compose(kind: str, ctx: dict, rng: random.Random | None = None,
     values = {k: v for k, v in ctx.items() if v is not None}
     text = " ".join(_cap(expand(p, rng).format(**values)) for p in parts)
     return _tidy(text), question
+
+
+def followup(name: str, ctx: dict, rng: random.Random | None = None) -> str:
+    rng = rng or random.Random()
+    return render(rng.choice(FOLLOWUPS[name]), ctx, rng)
+
+
+# ---------------------------------------------------------------------------
+# Reading answers
+# ---------------------------------------------------------------------------
+
+_TIME_CUE = re.compile(
+    r"\d|\b(am|pm|noon|midday|now|first|after|before|then|once|when|until|by|"
+    r"morning|afternoon|evening|tonight|lunch|today|tomorrow|later|next|"
+    r"monday|tuesday|wednesday|thursday|friday)\b", re.I)
+
+_NOT_YET = re.compile(
+    r"^\s*(no|nope|not yet|not really|nah|behind|stuck|blocked|didn'?t|haven'?t|"
+    r"hasn'?t|couldn'?t|wasn'?t|nothing|barely|sort of|kind of|partly|half)\b"
+    r"|\b(not yet|not done|not finished|got stuck|i'?m stuck|blocked|behind|ran out of time|didn'?t get)\b",
+    re.I)
+
+
+def lacks_when(answer: str) -> bool:
+    """True for a plan that says what but not when ("write the report")."""
+    a = answer.strip()
+    return bool(a) and len(a) < 400 and not _TIME_CUE.search(a)
+
+
+def sounds_not_done(answer: str) -> bool:
+    return bool(_NOT_YET.search(answer))
+
+
+# ---------------------------------------------------------------------------
+# Positive wording
+# ---------------------------------------------------------------------------
+
+_PREFIXES = re.compile(
+    r"^\s*(?:(?:i|we)\s+)?(?:(?:really|still|definitely)\s+)?"
+    r"(?:don'?t forget to|do not forget to|remember to|need to|needs to|have to|has to|"
+    r"must|should|ought to|gotta|got to|try to|try and|finally|get round to|get around to)\s+",
+    re.I)
+_NEGATIVE = re.compile(
+    r"\b(don'?t|do not|stop|avoid|never|no more|quit|not|won'?t|can'?t|cannot|"
+    r"mustn'?t|shouldn'?t|without|less|procrastinat\w*|put(?:ting)? off)\b", re.I)
+
+
+def positive(text: str) -> tuple[str, bool]:
+    """Strip obligation wording ("need to", "don't forget to", "should").
+
+    Returns (cleaned, still_negative). still_negative means the item is about
+    avoiding something ("stop checking Slack") and only you can say what you'll
+    do instead, so the app asks.
+    """
+    t = text.strip()
+    while True:
+        new = _PREFIXES.sub("", t, count=1)
+        if new == t:
+            break
+        t = new
+    t = _cap(t.strip())
+    return t, bool(_NEGATIVE.search(t))
 
 
 def _cap(s: str) -> str:

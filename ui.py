@@ -1,0 +1,432 @@
+"""The popup: Sam's questions, follow-ups, and the on-my-mind form.
+
+Everything runs on the Tk main thread (required on macOS). The background
+loop polls the schedule with root.after.
+"""
+
+from __future__ import annotations
+
+import random
+import tkinter as tk
+from datetime import datetime, timedelta
+
+import prompts
+from buddy import (KIND_LABEL, Config, Doubts, State, append_entry, build_context,
+                   default_park_time, parse_clock, plain_text, process_answer,
+                   rename_task, snippet)
+
+FONT = "TkDefaultFont"
+
+
+class Card:
+    """One popup window whose content is swapped between stages."""
+
+    def __init__(self, app: "App", title: str):
+        self.app = app
+        self.win = tk.Toplevel(app.root)
+        self.win.title(title)
+        self.win.attributes("-topmost", True)
+        self.body = tk.Frame(self.win)
+        self.body.pack(fill="both", expand=True, padx=14, pady=10)
+        self.box: tk.Text | None = None
+        self._placed = False
+
+    # -- helpers ----------------------------------------------------------
+    def clear(self) -> None:
+        for w in self.body.winfo_children():
+            w.destroy()
+        for seq in ("<Control-Return>", "<Command-Return>", "<Escape>"):
+            try:
+                self.win.unbind(seq)
+            except tk.TclError:
+                pass
+
+    def text(self) -> str:
+        return self.box.get("1.0", "end").strip() if self.box else ""
+
+    def _bind_primary(self, fn) -> None:
+        for seq in ("<Control-Return>", "<Command-Return>"):
+            try:
+                self.win.bind(seq, lambda _e: (fn(), "break")[1])
+            except tk.TclError:
+                pass
+
+    def _show(self) -> None:
+        self.win.update_idletasks()
+        if not self._placed:
+            x = self.win.winfo_screenwidth() - self.win.winfo_reqwidth() - 40
+            self.win.geometry(f"+{max(x, 0)}+60")
+            self.win.bell()
+            self._placed = True
+        self.win.lift()
+        self.win.focus_force()
+
+    def close(self) -> None:
+        self.win.destroy()
+
+    # -- a question with a text box ---------------------------------------
+    def question(self, message: str, buttons: list[tuple[str, object]], *,
+                 left: list[tuple[str, object]] = (), prefill: str = "",
+                 hint: str = "Ctrl/⌘+Enter to send  ·  + new task  ·  ? something on your mind",
+                 on_escape=None) -> None:
+        self.clear()
+        tk.Label(self.body, text=f"{self.app.cfg.boss}  ·  {datetime.now():%H:%M}",
+                 font=(FONT, 10, "bold"), fg="#666", anchor="w").pack(fill="x")
+        tk.Label(self.body, text=message, wraplength=600, justify="left", anchor="w",
+                 font=(FONT, 13)).pack(fill="x", pady=(2, 10))
+        self.box = tk.Text(self.body, width=62, height=6, wrap="word", font=(FONT, 12),
+                           relief="solid", borderwidth=1)
+        self.box.pack(fill="both", expand=True)
+        if prefill:
+            self.box.insert("1.0", prefill)
+        if hint:
+            tk.Label(self.body, text=hint, fg="#888", font=(FONT, 9), anchor="w").pack(fill="x", pady=(4, 0))
+        row = tk.Frame(self.body)
+        row.pack(fill="x", pady=(12, 2))
+        for i, (label, fn) in enumerate(buttons):
+            tk.Button(row, text=label, command=fn, default="active" if i == 0 else "normal",
+                      width=8 if i == 0 else 0).pack(side="right", padx=(6, 0))
+        for label, fn in left:
+            tk.Button(row, text=label, command=fn).pack(side="left", padx=(0, 6))
+        self._bind_primary(buttons[0][1])
+        if on_escape:
+            self.win.bind("<Escape>", lambda _e: on_escape())
+        self._show()
+        self.box.focus_set()
+
+    # -- the on-my-mind form ----------------------------------------------
+    def doubt_form(self, prefill: str, on_done) -> None:
+        """on_done(result | None). result: text, same_id, mode, park_until,
+        likely, impact, coping, reframe."""
+        self.clear()
+        app = self.app
+        b = self.body
+        tk.Label(b, text="What's on your mind?", font=(FONT, 13), anchor="w").pack(fill="x")
+        thought = tk.Entry(b, width=62, font=(FONT, 12))
+        thought.insert(0, prefill)
+        thought.pack(fill="x", pady=(4, 8))
+
+        same = tk.IntVar(value=0)
+        existing = sorted(app.doubts.open(), key=lambda d: -d["count"])[:6]
+        if existing:
+            tk.Label(b, text="Same as one from before?", fg="#666", anchor="w").pack(fill="x")
+            for d in [None] + existing:
+                label = "No, it's new" if d is None else \
+                    f"{snippet(d['text'], 50)}" + (f"  ({d['count']}×)" if d["count"] > 1 else "")
+                tk.Radiobutton(b, text=label, variable=same, value=0 if d is None else d["id"],
+                               anchor="w").pack(fill="x", padx=8)
+
+        tk.Label(b, text="Take some of the power out of it. Pick one:", font=(FONT, 11, "bold"),
+                 anchor="w").pack(fill="x", pady=(10, 2))
+        mode = tk.StringVar(value="note")
+
+        park_row = tk.Frame(b)
+        park_row.pack(fill="x")
+        tk.Radiobutton(park_row, text="Park it until", variable=mode, value="park").pack(side="left")
+        park_at = tk.Entry(park_row, width=14)
+        now = datetime.now()
+        t = default_park_time(app.cfg, now)
+        park_at.insert(0, f"{t:%H:%M}" if t.date() == now.date() else f"tomorrow {t:%H:%M}")
+        park_at.pack(side="left", padx=4)
+        tk.Label(park_row, text="and I'll bring it back then", fg="#888").pack(side="left")
+
+        tk.Radiobutton(b, text="Count it: keep a tally each time it shows up", variable=mode,
+                       value="count", anchor="w").pack(fill="x")
+        rate_radio = tk.Radiobutton(b, text="Rate it: how likely, how bad, what would you do",
+                                    variable=mode, value="rate", anchor="w")
+        rate_radio.pack(fill="x")
+        rate = tk.Frame(b)
+        likely = tk.Spinbox(rate, from_=0, to=10, width=3)
+        impact = tk.Spinbox(rate, from_=0, to=10, width=3)
+        coping = tk.Entry(rate, width=40)
+        for row, (text, w) in enumerate((("How likely, 0\u201310", likely),
+                                         ("How bad if it did, 0\u201310", impact),
+                                         ("If it did happen, I'd\u2026", coping))):
+            tk.Label(rate, text=text, anchor="w").grid(row=row, column=0, sticky="w", pady=1)
+            w.grid(row=row, column=1, sticky="we" if w is coping else "w", padx=(8, 0), pady=1)
+        rate.columnconfigure(1, weight=1)
+        tk.Radiobutton(b, text="Just note it", variable=mode, value="note", anchor="w").pack(fill="x")
+
+        def toggle(*_):
+            if mode.get() == "rate":
+                rate.pack(fill="x", padx=28, pady=4, after=rate_radio)
+            else:
+                rate.pack_forget()
+        mode.trace_add("write", toggle)
+
+        tk.Label(b, text="Positive version: what will you do instead? (optional)", fg="#666",
+                 anchor="w").pack(fill="x", pady=(10, 0))
+        reframe = tk.Entry(b, width=62)
+        reframe.pack(fill="x", pady=(2, 0))
+        error = tk.Label(b, text="", fg="#b00", anchor="w")
+        error.pack(fill="x")
+
+        def save():
+            text = thought.get().strip()
+            if not text and not same.get():
+                on_done(None)
+                return
+            res = {"text": text, "same_id": same.get() or None, "mode": mode.get(),
+                   "reframe": reframe.get().strip(), "park_until": None,
+                   "likely": None, "impact": None, "coping": ""}
+            if res["mode"] == "park":
+                when = parse_clock(park_at.get(), datetime.now())
+                if not when:
+                    error.config(text="Park until a time like 16:00, 4pm or tomorrow 9:30.")
+                    return
+                res["park_until"] = when
+            if res["mode"] == "rate":
+                try:
+                    res["likely"] = max(0, min(10, int(likely.get())))
+                    res["impact"] = max(0, min(10, int(impact.get())))
+                except ValueError:
+                    error.config(text="Likely and bad need a number from 0 to 10.")
+                    return
+                res["coping"] = coping.get().strip()
+            on_done(res)
+
+        row = tk.Frame(b)
+        row.pack(fill="x", pady=(10, 2))
+        tk.Button(row, text="Save", width=8, default="active", command=save).pack(side="right")
+        tk.Button(row, text="Cancel", command=lambda: on_done(None)).pack(side="right", padx=6)
+        self._bind_primary(save)
+        self.win.bind("<Escape>", lambda _e: on_done(None))
+        self._show()
+        thought.focus_set()
+
+
+class App:
+    def __init__(self, cfg: Config, state: State, doubts: Doubts):
+        self.cfg, self.state, self.doubts = cfg, state, doubts
+        self.root = tk.Tk()
+        self.root.withdraw()
+        self.busy = False
+
+    # -- recording a thought ------------------------------------------------
+    def record_doubt(self, res: dict) -> str:
+        now = datetime.now()
+        if res["same_id"]:
+            d = self.doubts.bump(res["same_id"], now)
+            if res["mode"] == "park":
+                self.doubts.park(d["id"], res["park_until"])
+            elif res["mode"] in ("count", "rate"):
+                d["mode"] = res["mode"]
+                if res["mode"] == "rate":
+                    d.update(likely=res["likely"], impact=res["impact"], coping=res["coping"])
+            if res["reframe"]:
+                d["reframe"] = res["reframe"]
+            self.doubts.save()
+        else:
+            d = self.doubts.add(res["text"], res["mode"], now, reframe=res["reframe"],
+                                park_until=res["park_until"], likely=res["likely"],
+                                impact=res["impact"], coping=res["coping"])
+        desc = Doubts.describe(d)
+        return f"On my mind: “{d['text']}”" + (f" · {desc}" if desc else " · noted")
+
+    # -- a scheduled (or on-demand) question ----------------------------------
+    def ask(self, kind: str, on_close=None) -> None:
+        self.busy = True
+        now = datetime.now()
+        rng = random.Random()
+        ctx, meta = build_context(self.cfg, now, rng, self.doubts, self.state.returning())
+        message, template = prompts.compose(kind, ctx, rng, self.state.data["recent"])
+        card = Card(self, f"{self.cfg.boss} · {KIND_LABEL[kind]}")
+        pairs: list[tuple[str, str]] = []
+        notes: list[str] = []
+        queue: list[tuple[str, str]] = []
+        draft = {"text": ""}
+
+        def finish(status: str) -> None:
+            self.state.remember(template)
+            if pairs or notes:
+                append_entry(self.cfg, now, kind, pairs, notes)
+            card.close()
+            self.busy = False
+            if on_close:
+                on_close(status)
+
+        def main_stage() -> None:
+            card.question(message, [("Send", send), (f"Snooze {self.cfg.snooze}m", snooze), ("Skip", skip)],
+                          left=[("On my mind…", mind_button), ("Done for today", out_today)],
+                          prefill=draft["text"], on_escape=snooze)
+
+        def send() -> None:
+            answer = card.text()
+            pairs.append((message, answer))
+            o = process_answer(self.cfg, self.doubts, kind, template, meta, answer)
+            notes.extend(o.notes)
+            queue.extend(("followup", f) for f in o.followups)
+            queue.extend(("reword", t) for t in o.rewords)
+            queue.extend(("thought", t) for t in o.thoughts)
+            next_stage()
+
+        def skip() -> None:
+            pairs.append((message, ""))
+            finish("skipped")
+
+        def snooze() -> None:
+            if notes:  # thoughts noted before snoozing are kept
+                append_entry(self.cfg, now, "mind", [], notes)
+            card.close()
+            self.busy = False
+            if on_close:
+                on_close("snoozed")
+
+        def out_today() -> None:
+            pairs.append((message, "_(out for the rest of the day)_"))
+            finish("out")
+
+        def mind_button() -> None:
+            draft["text"] = card.text()
+
+            def done(res):
+                if res:
+                    notes.append(self.record_doubt(res))
+                main_stage()
+            card.doubt_form("", done)
+
+        def next_stage() -> None:
+            if not queue:
+                finish("answered")
+                return
+            what, arg = queue.pop(0)
+            if what == "followup":
+                q = prompts.followup(arg, ctx)
+
+                def sent() -> None:
+                    a = card.text()
+                    pairs.append((q, a))
+                    o = process_answer(self.cfg, self.doubts, "followup", "", {}, a)
+                    notes.extend(o.notes)
+                    queue.extend(("thought", t) for t in o.thoughts)
+                    if arg == "obstacle" and not plain_text(a):
+                        queue[:] = [x for x in queue if x != ("followup", "ifthen")]
+                    next_stage()
+
+                def skipped() -> None:
+                    if arg == "obstacle":
+                        queue[:] = [x for x in queue if x != ("followup", "ifthen")]
+                    next_stage()
+                card.question(q, [("Send", sent), ("Skip this", skipped)], on_escape=skipped)
+            elif what == "reword":
+                q = prompts.followup("reword", dict(ctx, task_text=f"“{arg}”"))
+
+                def sent() -> None:
+                    new, _neg = prompts.positive(card.text().splitlines()[0] if card.text() else "")
+                    if new and new != arg and rename_task(self.cfg, arg, new):
+                        notes.append(f"Reworded task: “{arg}” → “{new}”")
+                    next_stage()
+                card.question(q, [("Save", sent), ("Keep as is", next_stage)], prefill=arg,
+                              hint="Say what you'll do, e.g. “Check Slack at 12 and 4” "
+                                   "instead of “Stop checking Slack”.", on_escape=next_stage)
+            else:  # a thought from a "?" line or a mind question
+                def done(res) -> None:
+                    if res:
+                        notes.append(self.record_doubt(res))
+                    next_stage()
+                card.doubt_form(arg, done)
+
+        main_stage()
+
+    # -- quick capture: python buddy.py mind ----------------------------------
+    def mind(self, on_close=None) -> None:
+        self.busy = True
+        now = datetime.now()
+        card = Card(self, f"{self.cfg.boss} · on your mind")
+
+        def done(res) -> None:
+            if res:
+                note = self.record_doubt(res)
+                append_entry(self.cfg, now, "mind", [], [note])
+            card.close()
+            self.busy = False
+            if on_close:
+                on_close("answered" if res else "cancelled")
+        card.doubt_form("", done)
+
+    # -- a parked thought comes back -----------------------------------------
+    def parked(self, d: dict, on_close=None) -> None:
+        self.busy = True
+        now = datetime.now()
+        self.doubts.mark_fired(d["id"])
+        message = (f"You parked “{d['text']}” until now. Give it a few minutes: "
+                   "what's one thing you can do about it, or can you let it go?")
+        if d["reframe"]:
+            message += f" (Your positive version was “{d['reframe']}”.)"
+        card = Card(self, f"{self.cfg.boss} · parked thought")
+
+        def close(status: str, note: str) -> None:
+            append_entry(self.cfg, now, "parked", [(message, card.text())], [note])
+            card.close()
+            self.busy = False
+            if on_close:
+                on_close(status)
+
+        def sorted_() -> None:
+            self.doubts.settle(d["id"], "done", card.text())
+            close("answered", "Sorted")
+
+        def let_go() -> None:
+            self.doubts.settle(d["id"], "let go", card.text())
+            close("answered", "Let it go")
+
+        def again() -> None:
+            until = default_park_time(self.cfg, datetime.now())
+            self.doubts.park(d["id"], until)
+            close("answered", f"Parked again until {until:%a %H:%M}")
+
+        card.question(message, [("Sorted", sorted_), ("Let it go", let_go), ("Park again", again)],
+                      hint="Ctrl/⌘+Enter = Sorted", on_escape=again)
+
+    # -- background loop --------------------------------------------------------
+    def run(self) -> None:
+        self.tick()
+        self.root.mainloop()
+
+    def tick(self) -> None:
+        try:
+            self._tick()
+        finally:
+            self.root.after(20_000, self.tick)
+
+    def _tick(self) -> None:
+        if self.busy:
+            return
+        now = datetime.now()
+        schedule = self.state.today(now)
+        if self.state.paused(now):
+            return
+        d = self.doubts.due_parked(now)
+        if d:
+            self.parked(d)
+            return
+        due = [s for s in schedule if s["status"] == "pending" and datetime.fromisoformat(s["at"]) <= now]
+        if not due:
+            return
+        # Only fire the most recent one; anything older is dropped.
+        for s in due[:-1]:
+            s["status"] = "missed"
+        item = due[-1]
+        if now - datetime.fromisoformat(item["at"]) > timedelta(minutes=self.cfg.stale_after):
+            item["status"] = "missed"
+            self.state.set_last("missed")
+            return
+        item["status"] = "asking"
+        self.state.save()
+
+        def closed(status: str) -> None:
+            if status == "snoozed":
+                item["status"] = "pending"
+                item["at"] = (datetime.now() + timedelta(minutes=self.cfg.snooze)).isoformat(timespec="minutes")
+            elif status == "out":
+                item["status"] = "answered"
+                for s in schedule:
+                    if s["status"] == "pending":
+                        s["status"] = "cancelled"
+            else:
+                item["status"] = status
+            if status != "snoozed":
+                self.state.set_last(status)
+            self.state.save()
+
+        self.ask(item["kind"], closed)

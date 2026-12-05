@@ -4,6 +4,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import buddy, prompts
+from doubts import Doubts
 
 
 class BuddyTest(unittest.TestCase):
@@ -30,9 +31,10 @@ class BuddyTest(unittest.TestCase):
 
     def test_journal_round_trip_and_memory(self):
         t = datetime(2026, 12, 4, 9, 10)
-        p = buddy.append_entry(self.cfg, t, "start", "What's the plan?", "Finish the parser. Then email.")
-        buddy.append_entry(self.cfg, t.replace(hour=10), "checkin", "Now?", "")
-        buddy.append_entry(self.cfg, t.replace(hour=11), "checkin", "Now?", "Writing tests\n+ Book dentist")
+        p = buddy.append_entry(self.cfg, t, "start", [("What's the plan?", "Finish the parser. Then email."),
+                                                      ("When?", "After standup")], ["Added task: x"])
+        buddy.append_entry(self.cfg, t.replace(hour=10), "checkin", [("Now?", "")])
+        buddy.append_entry(self.cfg, t.replace(hour=11), "checkin", [("Now?", "Writing tests\n+ Book dentist")])
         self.assertEqual(p.name, "2026-W49.md")
         text = p.read_text()
         self.assertEqual(text.count("## Friday 4 December"), 1)
@@ -46,12 +48,13 @@ class BuddyTest(unittest.TestCase):
 
     def test_tasks(self):
         self.assertEqual(buddy.open_tasks(self.cfg), ["Draft proposal"])
-        buddy.add_tasks(self.cfg, buddy.new_tasks_in("ok\n+ Call Bob\n+ "))
+        buddy.add_tasks(self.cfg, buddy.marked_lines("ok\n+ Call Bob\n+ ", "+"))
         self.assertEqual(buddy.open_tasks(self.cfg), ["Draft proposal", "Call Bob"])
+        self.assertTrue(buddy.rename_task(self.cfg, "Call Bob", "Ring Bob"))
         self.assertTrue(buddy.DONE_RE.match("Yes, sent it"))
         self.assertFalse(buddy.DONE_RE.match("not yet"))
         self.assertTrue(buddy.tick_task(self.cfg, "Draft proposal"))
-        self.assertEqual(buddy.open_tasks(self.cfg), ["Call Bob"])
+        self.assertEqual(buddy.open_tasks(self.cfg), ["Ring Bob"])
 
     def test_compose_never_leaves_placeholders(self):
         rng = random.Random(0)
@@ -66,7 +69,7 @@ class BuddyTest(unittest.TestCase):
                     seen.add(msg)
                     for bad in "{}[]|":
                         self.assertNotIn(bad, msg, msg)
-            self.assertGreater(len(seen), 100, kind)  # plenty of variety
+            self.assertGreater(len(seen), 40 if kind == "mind" else 100, kind)  # plenty of variety
 
     def test_recent_questions_are_avoided(self):
         ctx = {"name": "", "boss": "Sam", "stakeholder": "P", "project": "X", "day": "Fri",
@@ -76,6 +79,79 @@ class BuddyTest(unittest.TestCase):
             _, tpl = prompts.compose("checkin", ctx, random.Random(), recent)
             self.assertNotIn(tpl, recent)
             recent.append(tpl)
+
+
+    def test_positive_wording(self):
+        P = prompts.positive
+        self.assertEqual(P("Don't forget to email Bob"), ("Email Bob", False))
+        self.assertEqual(P("I really need to finish the deck"), ("Finish the deck", False))
+        self.assertEqual(P("should try to call mum"), ("Call mum", False))
+        self.assertEqual(P("Stop checking Slack"), ("Stop checking Slack", True))
+        self.assertTrue(P("Avoid meetings before 11")[1])
+        self.assertEqual(P("Write notes"), ("Write notes", False))
+
+    def test_answer_readers(self):
+        self.assertTrue(prompts.lacks_when("Write the report"))
+        self.assertFalse(prompts.lacks_when("Write the report after lunch"))
+        self.assertFalse(prompts.lacks_when("Report at 10"))
+        self.assertTrue(prompts.sounds_not_done("Not yet, got pulled into email"))
+        self.assertTrue(prompts.sounds_not_done("I'm stuck on the auth bit"))
+        self.assertFalse(prompts.sounds_not_done("Yes, sent it"))
+
+    def test_process_answer(self):
+        d = Doubts(self.dir / "doubts.md")
+        o = buddy.process_answer(self.cfg, d, "start", "What's [the] plan?", {}, "Finish the deck\n+ need to call Bob\n+ stop checking Slack\n? the client will hate it")
+        self.assertEqual(o.followups, ["when"])
+        self.assertEqual(o.rewords, ["Stop checking Slack"])
+        self.assertEqual(o.thoughts, ["the client will hate it"])
+        self.assertIn("Call Bob", buddy.open_tasks(self.cfg))
+        o = buddy.process_answer(self.cfg, d, "progress", "Did {task} land?", {"task": "Draft proposal"}, "Not yet")
+        self.assertEqual(o.followups, ["obstacle", "ifthen"])
+        o = buddy.process_answer(self.cfg, d, "progress", "Did {task} land?", {"task": "Draft proposal"}, "Yes!")
+        self.assertNotIn("Draft proposal", buddy.open_tasks(self.cfg))
+        o = buddy.process_answer(self.cfg, d, "mind", "Anything?", {}, "nothing")
+        self.assertEqual(o.thoughts, [])
+        o = buddy.process_answer(self.cfg, d, "mind", "Anything?", {}, "Rent is due")
+        self.assertEqual(o.thoughts, ["Rent is due"])
+        o = buddy.process_answer(self.cfg, d, "start", "{neg_task} is avoid-y", {"neg_task": "Stop checking Slack"}, "Check Slack at 12 and 4")
+        self.assertIn("Check Slack at 12 and 4", buddy.open_tasks(self.cfg))
+        self.assertEqual(o.followups, [])
+
+    def test_doubts(self):
+        d = Doubts(self.dir / "doubts.md")
+        now = datetime(2026, 12, 4, 10, 0)
+        a = d.add("Client will hate it", "rate", now, likely=7, impact=5, coping="ask for notes",
+                  reframe="Send the outline early")
+        b = d.add("Rent", "park", now, park_until=datetime(2026, 12, 4, 12, 0))
+        d.add("Inbox", "count", now)
+        d.bump(3, now); d.bump(3, now)
+        self.assertEqual(d.most_counted()["text"], "Inbox")
+        self.assertIsNone(d.due_parked(now))
+        self.assertEqual(d.due_parked(datetime(2026, 12, 4, 12, 1))["id"], b["id"])
+        d.mark_fired(b["id"])
+        self.assertIsNone(d.due_parked(datetime(2026, 12, 4, 12, 1)))
+        self.assertEqual([x["id"] for x in d.rated_to_check()], [a["id"]])
+        # reality check at end of day via a review answer
+        o = buddy.process_answer(self.cfg, d, "review", "{rated_doubt} {likely}", {"rated_doubt": a["id"]},
+                                 "No, she liked it")
+        self.assertEqual(d.get(a["id"])["happened"], False)
+        md = (self.dir / "doubts.md").read_text()
+        self.assertIn("0 of 1 rated worries came true", md)
+        self.assertIn("3\u00d7", md)
+        self.assertIn("it didn't happen", md)
+        self.assertEqual(len(Doubts(self.dir / "doubts.md").items), 3)  # reloads from json
+
+    def test_times(self):
+        now = datetime(2026, 12, 4, 10, 7)
+        self.assertEqual(buddy.default_park_time(self.cfg, now), datetime(2026, 12, 4, 12, 15))
+        self.assertEqual(buddy.default_park_time(self.cfg, datetime(2026, 12, 4, 17, 0)),
+                         datetime(2026, 12, 5, 9, 30))
+        self.assertEqual(buddy.default_park_time(self.cfg, datetime(2026, 12, 4, 0, 20)),
+                         datetime(2026, 12, 4, 9, 30))
+        self.assertEqual(buddy.parse_clock("4pm", now), datetime(2026, 12, 4, 16, 0))
+        self.assertEqual(buddy.parse_clock("9:30", now), datetime(2026, 12, 5, 9, 30))
+        self.assertEqual(buddy.parse_clock("tomorrow 11", now), datetime(2026, 12, 5, 11, 0))
+        self.assertIsNone(buddy.parse_clock("soonish", now))
 
 
 if __name__ == "__main__":
