@@ -22,6 +22,11 @@ stale_after_minutes = 30
 # break_wait_minutes, Sam asks anyway. (Kept below stale_after_minutes.)
 break_idle_seconds = 45
 break_wait_minutes = 15
+# Easing off: if lately you've skipped, missed or snoozed a lot (more than
+# ease_off_at of prompts over the last 7 days), Sam leaves out a third to a half
+# of the mid-day prompts until that settles. Kick-off, wrap-up and review stay.
+ease_off = true
+ease_off_at = 0.5
 
 # Each window fires `count` prompts at random times between start and end.
 # `kind` picks the question style: start, checkin, later, progress, wrapup, review,

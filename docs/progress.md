@@ -25,6 +25,43 @@ differently next time.
 
 ---
 
+## T-07: Track skips and snoozes, and ease off when they rise (2026-12-05)
+
+**What changed:**
+- Each scheduled prompt's outcome is appended to `.buddy-history.jsonl` (git-ignored). Each line holds the time, kind, mode, status, who wrote the question, and for start/later answers whether the plan had a time in it.
+- `friction()` scores the last 7 days of the same mode: (skips + misses + ½ snoozes) / prompts, or None under 8 prompts.
+- `ease_off_share()` turns that into a share of mid-day prompts to drop (⅓ at 50%, ½ at 70%). `build_schedule(drop_share=…)` drops them, keeping the start, wrap-up and review anchors.
+- New command: `buddy.py stats [days]`, a table by mode and by writer.
+- `buddy.py schedule` says when Sam is easing off.
+- New config settings: `ease_off` and `ease_off_at`.
+
+**How I approached it:**
+- Order for the loop: T-07 first, because it creates the data that T-05 (Claude vs templates) needs, and nothing else depends on it.
+- I looked at where outcomes are known. `ask()` knows answered/skipped/snoozed and who wrote the question. `_tick` knows missed. So logging happens in those two places, behind a `scheduled=True` flag so that `buddy.py ask` tests don't pollute the numbers.
+
+**Decisions:**
+- **A separate JSONL history, not the journal or state file.** The state file is replaced every day, and the journal doesn't record snoozes or misses. Append-only lines are cheap and survive crashes.
+- **Snoozes count half.** A snooze often means "not right now", not "go away". A snooze that's later answered shouldn't look like a skip.
+- **"Done for today" counts as answered**, and the prompts it cancels aren't logged. Choosing to stop isn't friction.
+- **Anchors never drop.** Start, wrap-up and review carry the strongest evidence (plans with a when, a short daily reflection). Easing off thins the check-ins in between.
+- **Recovery is automatic.** Fewer prompts means fewer chances to skip, so friction falls and the full schedule returns. No extra state is needed.
+- **Per mode.** A rough weekend doesn't thin Monday.
+- **Tracking whether plans have a time**, recorded when start/later answers come in, gives T-05 its second measure without parsing the journal later.
+
+**Checked:**
+- 21 tests pass. The new test covers friction maths with snoozes, ignoring today, too-few-prompts, the ease-off thresholds and switch, anchors surviving `drop_share=1.0`, and the stats report.
+- `buddy.py stats` with no history prints a clear message.
+- *Not verified:* a live week of data. The history starts filling from today.
+
+**Reflection:**
+- Two test slips: an invalid date (31 Nov) and an assertion that assumed both wrap-ups survive the minimum gap. Then a real bug the test caught: `stats()` had no upper date bound. Writing the test from "what would a week look like" found it.
+- Easing off only happens when a new day's schedule is built, so it reacts the next day, not mid-day. That's the right pace for a habit tool.
+
+**Follow-ups:**
+- T-05 can now be judged from `buddy.py stats` after two weeks.
+
+---
+
 ## T-10: Weekend mode for personal tasks (2026-12-05)
 
 **What changed:**

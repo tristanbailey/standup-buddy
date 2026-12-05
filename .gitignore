@@ -5,3 +5,4 @@ doubts.md
 __pycache__/
 .sam-claude/
 personal.md
+.buddy-history.jsonl

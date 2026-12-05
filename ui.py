@@ -12,7 +12,7 @@ from datetime import datetime, timedelta
 
 import prompts
 from buddy import (KIND_LABEL, Config, Doubts, State, append_entry, build_context,
-                   default_park_time, parse_clock, plain_text, process_answer,
+                   default_park_time, log_event, parse_clock, plain_text, process_answer,
                    ready_to_ask, rename_task, snippet)
 from claude_writer import ClaudeSettings, ClaudeWriter
 from idle import idle_seconds
@@ -232,7 +232,7 @@ class App:
         return f"On my mind: “{d['text']}”" + (f" · {desc}" if desc else " · noted")
 
     # -- a scheduled (or on-demand) question ----------------------------------
-    def ask(self, kind: str, on_close=None, prepared: dict | None = None) -> None:
+    def ask(self, kind: str, on_close=None, prepared: dict | None = None, scheduled: bool = False) -> None:
         self.busy = True
         now = datetime.now()
         rng = random.Random()
@@ -247,7 +247,18 @@ class App:
         queue: list[tuple[str, str]] = []
         draft = {"text": ""}
 
+        def record(status: str) -> None:
+            """History for easing off and `buddy.py stats` (scheduled prompts only)."""
+            if not scheduled:
+                return
+            has_when = None
+            if status == "answered" and kind in ("start", "later") and pairs:
+                has_when = not prompts.lacks_when(plain_text(pairs[0][1]))
+            log_event(self.cfg, now, kind, "answered" if status == "out" else status,
+                      "claude" if prepared else "template", has_when)
+
         def finish(status: str) -> None:
+            record(status)
             self.state.remember(template)
             if status == "answered":  # the next prepared question is now out of date
                 self.state.data["last_answer_at"] = datetime.now().isoformat(timespec="seconds")
@@ -282,6 +293,7 @@ class App:
         def snooze() -> None:
             if notes:  # thoughts noted before snoozing are kept
                 append_entry(self.cfg, now, "mind", [], notes)
+            record("snoozed")
             if prepared:  # keep Claude's question for when the snooze ends
                 self.writer.data["prepared"] = prepared
                 self.state.save()
@@ -426,9 +438,11 @@ class App:
         # Only fire the most recent one; anything older is dropped.
         for s in due[:-1]:
             s["status"] = "missed"
+            log_event(self.cfg, datetime.fromisoformat(s["at"]), s["kind"], "missed")
         item = due[-1]
         if now - datetime.fromisoformat(item["at"]) > timedelta(minutes=self.cfg.stale_after):
             item["status"] = "missed"
+            log_event(self.cfg, datetime.fromisoformat(item["at"]), item["kind"], "missed")
             self.state.set_last("missed")
             return
         if not ready_to_ask(self.cfg, item, now, idle_seconds() if item.get("on_break") else None):
@@ -453,4 +467,4 @@ class App:
                 self.state.set_last(status)
             self.state.save()
 
-        self.ask(item["kind"], closed, self.writer.take(schedule, item))
+        self.ask(item["kind"], closed, self.writer.take(schedule, item), scheduled=True)

@@ -28,6 +28,33 @@ class BuddyTest(unittest.TestCase):
             self.assertEqual(s[0]["kind"], "start")
             self.assertEqual(s[-1]["kind"], "review")
 
+    def test_history_friction_and_easing_off(self):
+        mon = datetime(2026, 12, 7)
+        self.assertEqual(buddy.ease_off_share(self.cfg, [], mon.date()), 0.0)
+        # Last week (Tue 1 - Fri 4 Dec): 10 prompts, 4 skipped, 2 snoozes.
+        for i in range(10):
+            at = datetime(2026, 12, 1 + i % 4, 9 + i)
+            buddy.log_event(self.cfg, at, "checkin", "skipped" if i < 4 else "answered")
+        buddy.log_event(self.cfg, datetime(2026, 12, 2, 11), "checkin", "snoozed")
+        buddy.log_event(self.cfg, datetime(2026, 12, 2, 12), "start", "snoozed")
+        buddy.log_event(self.cfg, datetime(2026, 12, 7, 9), "start", "skipped")  # today: not counted
+        hist = buddy.load_history(self.cfg)
+        self.assertAlmostEqual(buddy.friction(hist, "work", mon.date()), 0.5)
+        self.assertEqual(buddy.friction(hist, "weekend", mon.date()), None)  # too few
+        self.assertAlmostEqual(buddy.ease_off_share(self.cfg, hist, mon.date()), 1 / 3)
+        self.cfg.ease_off = False
+        self.assertEqual(buddy.ease_off_share(self.cfg, hist, mon.date()), 0.0)
+        # Dropping keeps the anchors.
+        full = buddy.build_schedule(self.cfg, mon.date(), random.Random(1))
+        thin = buddy.build_schedule(self.cfg, mon.date(), random.Random(1), drop_share=1.0)
+        kinds = [x["kind"] for x in thin]
+        self.assertTrue(set(kinds) <= set(buddy.ANCHOR_KINDS))
+        self.assertEqual((kinds[0], kinds[-1]), ("start", "review"))
+        self.assertGreater(len(full), len(thin))
+        report = buddy.stats(self.cfg, datetime(2026, 12, 4).date())
+        self.assertIn("by template", report)
+        self.assertIn("40%", report)
+
     def test_weekend_profile(self):
         sat, mon = datetime(2026, 12, 5).date(), datetime(2026, 12, 7).date()
         we = self.cfg.for_day(sat)

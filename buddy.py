@@ -67,6 +67,8 @@ class Config:
     min_gap: int
     snooze: int
     stale_after: int
+    ease_off: bool
+    ease_off_at: float
     park_minutes: int
     break_idle: int
     break_wait: int
@@ -75,6 +77,7 @@ class Config:
     tasks_file: Path
     doubts_file: Path
     state_file: Path
+    history_file: Path = Path(".buddy-history.jsonl")
     claude: dict = field(default_factory=dict)   # raw [claude] section, see claude_writer.py
     mode: str = "work"                           # "work", or "weekend" for the [weekend] profile
     weekend: dict | None = None                  # weekend overrides, applied by for_day()
@@ -118,6 +121,8 @@ class Config:
             min_gap=int(day.get("min_gap_minutes", 25)),
             snooze=int(day.get("snooze_minutes", 10)),
             stale_after=stale_after,
+            ease_off=bool(day.get("ease_off", True)),
+            ease_off_at=float(day.get("ease_off_at", 0.5)),
             park_minutes=int(day.get("park_minutes", 120)),
             break_idle=int(day.get("break_idle_seconds", 45)),
             # Keep the wait under stale_after, or a waiting prompt would be dropped.
@@ -127,6 +132,7 @@ class Config:
             tasks_file=base / files.get("tasks_file", "tasks.md"),
             doubts_file=base / files.get("doubts_file", "doubts.md"),
             state_file=base / ".buddy-state.json",
+            history_file=base / ".buddy-history.jsonl",
             claude=raw.get("claude", {}),
             weekend=weekend,
         )
@@ -146,8 +152,12 @@ def _windows(raw: list[dict]) -> list[Window]:
 # Schedule
 # ---------------------------------------------------------------------------
 
-def build_schedule(cfg: Config, day: date, rng: random.Random) -> list[dict]:
-    """Random times inside each window, at least min_gap apart."""
+ANCHOR_KINDS = ("start", "wrapup", "review")   # never dropped when easing off
+
+
+def build_schedule(cfg: Config, day: date, rng: random.Random, drop_share: float = 0.0) -> list[dict]:
+    """Random times inside each window, at least min_gap apart. With
+    drop_share > 0 (easing off), that share of the non-anchor prompts is left out."""
     cfg = cfg.for_day(day)  # on a weekend day this is the [weekend] profile
     if DAY_ABBR[day.weekday()] not in cfg.weekdays:
         return []
@@ -163,6 +173,8 @@ def build_schedule(cfg: Config, day: date, rng: random.Random) -> list[dict]:
                     chosen.append((t, w))
                     break
     chosen.sort(key=lambda c: c[0])
+    if drop_share > 0:
+        chosen = [c for c in chosen if c[1].kind in ANCHOR_KINDS or rng.random() >= drop_share]
     return [{"at": t.isoformat(timespec="minutes"), "kind": w.kind, "status": "pending",
              "on_break": w.on_break} for t, w in chosen]
 
@@ -236,13 +248,15 @@ class State:
         # Also retry a day with nothing scheduled: the config may have changed
         # since (e.g. weekend prompts switched on).
         if new_day or not self.data.get("schedule"):
-            schedule = build_schedule(self.cfg, now.date(), random.Random())
+            share = ease_off_share(self.cfg, load_history(self.cfg), now.date())
+            schedule = build_schedule(self.cfg, now.date(), random.Random(), share)
             if new_day or schedule:
                 if new_day:
                     self.data.pop("claude", None)  # yesterday's Claude session and question
                     self.data["last_status"] = None
                 self.data["date"] = now.date().isoformat()
                 self.data["schedule"] = schedule
+                self.data["eased_off"] = share
                 self.save()
         return self.data.setdefault("schedule", [])
 
@@ -260,6 +274,89 @@ class State:
     def set_last(self, status: str) -> None:
         self.data["last_status"] = status
         self.save()
+
+
+# ---------------------------------------------------------------------------
+# History: one line per scheduled prompt outcome, for easing off and stats
+# ---------------------------------------------------------------------------
+
+def log_event(cfg: Config, when: datetime, kind: str, status: str, writer: str = "template",
+              has_when: bool | None = None) -> None:
+    rec = {"at": when.isoformat(timespec="minutes"), "kind": kind, "mode": cfg.mode,
+           "status": status, "writer": writer}
+    if has_when is not None:
+        rec["has_when"] = has_when
+    with cfg.history_file.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(rec) + "\n")
+
+
+def load_history(cfg: Config) -> list[dict]:
+    if not cfg.history_file.exists():
+        return []
+    out = []
+    for line in cfg.history_file.read_text(encoding="utf-8").splitlines():
+        try:
+            out.append(json.loads(line))
+        except ValueError:
+            pass
+    return out
+
+
+def friction(history: list[dict], mode: str, today: date, days: int = 7) -> float | None:
+    """How much the prompts are being pushed away lately: (skips + misses +
+    half of snoozes) / prompts, over the last `days` days of this mode before
+    today. None when there are too few prompts to tell."""
+    start = (today - timedelta(days=days)).isoformat()
+    recent = [h for h in history if start <= h["at"][:10] < today.isoformat() and h.get("mode", "work") == mode]
+    prompts_seen = [h for h in recent if h["status"] != "snoozed"]
+    if len(prompts_seen) < 8:
+        return None
+    bad = sum(h["status"] in ("skipped", "missed") for h in prompts_seen)
+    bad += 0.5 * sum(h["status"] == "snoozed" for h in recent)
+    return min(1.0, bad / len(prompts_seen))
+
+
+def ease_off_share(cfg: Config, history: list[dict], today: date) -> float:
+    """Share of non-anchor prompts to leave out today: none normally, a third
+    when friction passes ease_off_at, half when it's well past it."""
+    if not cfg.ease_off:
+        return 0.0
+    f = friction(history, cfg.for_day(today).mode, today)
+    if f is None or f < cfg.ease_off_at:
+        return 0.0
+    return 0.5 if f >= cfg.ease_off_at + 0.2 else 1 / 3
+
+
+def stats(cfg: Config, today: date, days: int = 14) -> str:
+    """A small report: how prompts went, by mode and by who wrote them."""
+    start = (today - timedelta(days=days - 1)).isoformat()
+    hist = [h for h in load_history(cfg) if start <= h["at"][:10] <= today.isoformat()]
+    if not hist:
+        return f"No prompts recorded in the last {days} days yet."
+    lines = [f"Last {days} days ({len(hist)} events)\n",
+             f"{'':18}{'prompts':>8}{'answered':>10}{'skipped':>9}{'missed':>8}{'snoozes':>9}{'plan+when':>11}"]
+
+    def row(label: str, hs: list[dict]) -> None:
+        seen = [h for h in hs if h["status"] != "snoozed"]
+        if not seen and not hs:
+            return
+        n = len(seen) or 1
+        pct = lambda s: f"{100 * sum(h['status'] == s for h in seen) / n:.0f}%"
+        plans = [h["has_when"] for h in seen if "has_when" in h]
+        when = f"{100 * sum(plans) / len(plans):.0f}% of {len(plans)}" if plans else "-"
+        lines.append(f"{label:18}{len(seen):>8}{pct('answered'):>10}{pct('skipped'):>9}{pct('missed'):>8}"
+                     f"{sum(h['status'] == 'snoozed' for h in hs):>9}{when:>11}")
+
+    row("all", hist)
+    for mode in ("work", "weekend"):
+        row(f"  {mode}", [h for h in hist if h.get("mode", "work") == mode])
+    for writer in ("template", "claude"):
+        row(f"  by {writer}", [h for h in hist if h.get("writer") == writer and h["status"] != "missed"])
+    f = friction(load_history(cfg), cfg.for_day(today).mode, today + timedelta(days=1))
+    if f is not None:
+        lines.append(f"\nFriction (last 7 days, {cfg.for_day(today).mode}): {f:.0%}; "
+                     f"easing off starts at {cfg.ease_off_at:.0%}" + ("" if cfg.ease_off else " (switched off)"))
+    return "\n".join(lines)
 
 
 # ---------------------------------------------------------------------------
@@ -523,6 +620,7 @@ def main(argv: list[str] | None = None) -> None:
     a = sub.add_parser("ask"); a.add_argument("kind", nargs="?", choices=KINDS, default="checkin")
     sub.add_parser("mind")
     sub.add_parser("schedule")
+    st = sub.add_parser("stats"); st.add_argument("days", nargs="?", type=int, default=14)
     p = sub.add_parser("preview"); p.add_argument("kind", nargs="?", choices=KINDS)
     p.add_argument("-n", type=int, default=6)
     pa = sub.add_parser("pause"); pa.add_argument("duration", nargs="?", default="today")
@@ -545,8 +643,13 @@ def main(argv: list[str] | None = None) -> None:
         for d in doubts.open():
             if d["mode"] == "park" and not d["park_fired"] and d["park_until"]:
                 print(f"{d['park_until'][11:]}  parked        {snippet(d['text'], 40)}")
+        if state.data.get("eased_off"):
+            print(f"\nEasing off: about {state.data['eased_off']:.0%} of the mid-day prompts left out today, "
+                  "because lots were skipped or snoozed lately.")
         if state.paused(now):
             print(f"\nPaused until {state.data['paused_until'][11:16]}")
+    elif args.cmd == "stats":
+        print(stats(cfg, now.date(), args.days))
     elif args.cmd == "preview":
         rng = random.Random()
         recent: list[str] = []

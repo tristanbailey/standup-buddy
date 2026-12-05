@@ -20,6 +20,7 @@ No dependencies: Python 3.11+ with tkinter.
 | **Windows** (`config.toml`) | Each `[[window]]` has a kind, a start/end time and a count. Every morning the app picks random times inside each window, at least `min_gap_minutes` apart. A narrow window (09:00–09:20) gives "around a set time". A wide one gives "sometime this morning". |
 | **Natural breaks** | A window with `on_break = true` doesn't interrupt you mid-flow. When its time comes, Sam waits until you've stopped typing and moving the mouse for `break_idle_seconds` (45 s), up to `break_wait_minutes` (15), then asks anyway. Set on the mid-day check-ins; the kick-off, wrap-up and review stay on the clock. Idle time is read from `ioreg` on macOS, `GetLastInputInfo` on Windows, and `xprintidle` or GNOME's idle monitor on Linux; if none is available, prompts fire on time. |
 | **Weekend** | On the days in `[weekend]` (Saturday and Sunday), Sam switches to a lighter profile for personal things: errands, jobs around the house, plans and rest. It has its own hours (10:00–19:00), four windows, its own question bank, and its own task list (`personal.md`). Sam asks as a friend, never mentions work, and rest counts as a good day. Set `enabled = false` under `[weekend]` for no weekend prompts. |
+| **Easing off** | Every scheduled prompt's outcome (answered, skipped, snoozed, missed) goes in `.buddy-history.jsonl`. If over the last 7 days more than half were pushed away (skips and misses, plus half of snoozes), Sam leaves out a third of the mid-day prompts, or half if it's well over. Kick-off, wrap-up and review always stay. `python3 buddy.py stats` shows the numbers; `ease_off = false` turns it off. |
 | **Kinds** | `start` (plan, when, first step) · `checkin` (what now) · `later` (what's next, and when) · `progress` (is it done?) · `wrapup` (N minutes left, what's left?) · `review` (what you achieved, what worked, reality check) · `mind` (what's in your head?) |
 | **Prompts** (`prompts.py`) | Each prompt is an optional opener, a question, and an optional line about who needs your part. Templates use `[a\|b\|c]` choices, so each kind has hundreds of phrasings. The last 15 questions used aren't asked again. |
 | **Memory** | Sam refers back to what you said earlier today, open tasks, and the day's worries. |
@@ -58,6 +59,7 @@ python3 buddy.py preview          # sample questions for every kind (no popup)
 python3 buddy.py ask wrapup       # try the popup now
 python3 buddy.py mind             # note a nagging thought (bind this to a hotkey)
 python3 buddy.py schedule         # today's random times, plus parked thoughts
+python3 buddy.py stats            # answered / skipped / snoozed, by mode and by who wrote the question
 python3 buddy.py                  # run (leave it running all day)
 python3 buddy.py pause 2h         # or: pause today / pause 45m;  resume
 python3 buddy.py claude checkin   # have Claude write one question now (needs the claude CLI)
@@ -158,5 +160,4 @@ The task list lives in [docs/PRD.md](docs/PRD.md), and finished tasks are writte
 
 - A Friday weekly review that reads the week's file and `doubts.md` back to you.
 - Smarter break detection: app switches or the end of a meeting, not just a pause in input.
-- Track skip and snooze rates, and send fewer prompts when they rise.
 - A tray icon showing the next check-in time.
