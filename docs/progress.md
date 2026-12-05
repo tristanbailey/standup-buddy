@@ -25,6 +25,46 @@ differently next time.
 
 ---
 
+## T-08: Better break detection (2026-12-05)
+
+**What changed:**
+- `idle.frontmost_app()` reads the app in front: `lsappinfo` on macOS, the foreground window title on Windows, `xdotool` on Linux. Unknown returns None.
+- `buddy.BreakSignals` is fed each tick with the front app and the mtimes of watched repos' `.git/logs/HEAD`. It reports:
+  - an **app switch** after `switch_after_minutes` (10) in one app, or leaving a meeting app;
+  - a **commit** in a watched repo;
+  - being **in a meeting**.
+- `ready_to_ask()` takes the signals:
+  - A meeting holds *every* prompt until a minute before it would go stale.
+  - For `on_break` prompts, a recent switch or commit counts as a break, alongside the input pause.
+- New config settings: `switch_after_minutes`, `watch_repos` (empty by default), and `meeting_apps` (optional override).
+
+**How I approached it:**
+- I checked what this Mac exposes *without permission prompts*. AppleScript's System Events would trigger an Accessibility/Automation prompt; `lsappinfo front` doesn't, and returned "Claude", then "iTerm2". For commits, stat-ing `.git/logs/HEAD` needs no git call, and it changes on every commit, amend and checkout.
+- I kept the decision pure. `BreakSignals` only stores timestamps from what it's fed, so the test can script a morning ("12 min in Slack, then Mail", "HEAD changed", "Zoom in front") without real apps.
+
+**Decisions:**
+- **A switch only counts after a long stretch.** Flicking between editor and terminal every few seconds isn't a task boundary. Ten minutes in one app, then moving on, usually is (Iqbal & Bailey's breakpoints).
+- **Leaving a meeting is always a break**, however short the meeting.
+- **Meetings hold all prompts**, not just `on_break` ones. Popping a kick-off over a Zoom call is the worst interruption there is. The hold ends a minute before the prompt would be dropped as stale, so it still fires rather than silently becoming a "missed" that T-07 would count as friction.
+- **Signals expire after 2 minutes**, so a switch at 10:00 doesn't release a prompt due at 10:20.
+- **`watch_repos` is empty by default.** Which repos are "work" is the user's call.
+- **Meeting detection is by app name only** (Zoom, Teams, Webex, FaceTime and others). A Google Meet in a browser tab isn't caught on macOS, because the app is just "Safari"/"Chrome". Reading tab titles would need permissions.
+
+**Checked:**
+- 25 tests pass. The new `test_break_signals` covers a quick switch (not a break), a switch after 12 min, expiry, commit detection, the meeting hold for a non-break prompt with a long idle, release at the stale limit, leaving a meeting, None not resetting state, and no repos configured.
+- Live: `frontmost_app()` returns "iTerm2", and `repo_heads` reads this repo's HEAD log time.
+- *Not verified:* a real meeting; the Windows and Linux code paths.
+
+**Reflection:**
+- The permission check up front decided the design. With AppleScript, the first tick would have thrown a macOS permission dialog from a background launch agent: confusing, and easy to deny forever.
+- I took "around" out of the default meeting list before committing, because a substring match on a common word could mute prompts by accident. Substring matching is convenient, but the list needs to be specific.
+
+**Follow-ups:**
+- Browser-based meetings (Meet in Chrome) would need window titles. Possible later behind an opt-in.
+- Log which signal released each prompt (idle, switch, commit) in the history, to tune `switch_after_minutes`.
+
+---
+
 ## T-12: Claude makes the follow-up calls (2026-12-05)
 
 **What changed:**

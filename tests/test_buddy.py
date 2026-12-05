@@ -58,6 +58,37 @@ class BuddyTest(unittest.TestCase):
         self.assertIn("by template", report)
         self.assertIn("40%", report)
 
+    def test_break_signals(self):
+        t = datetime(2026, 12, 3, 10, 0)
+        m = lambda mins: t + timedelta(minutes=mins)
+        repo = self.dir / "repo"
+        sig = buddy.BreakSignals(self.cfg)
+        item = {"at": t.isoformat(timespec="minutes"), "on_break": True}
+        sig.update(m(0), "Code", {repo: 1.0})
+        sig.update(m(3), "Slack", {repo: 1.0})            # quick switch: not a break
+        self.assertIsNone(sig.recent_break(m(3)))
+        self.assertFalse(buddy.ready_to_ask(self.cfg, item, m(3), 2.0, sig))
+        sig.update(m(15), "Mail", {repo: 1.0})            # 12 min in Slack, then a switch
+        self.assertEqual(sig.recent_break(m(15)), "app switch")
+        self.assertTrue(buddy.ready_to_ask(self.cfg, item, m(15), 2.0, sig))
+        self.assertIsNone(sig.recent_break(m(18)))          # stale after 2 minutes
+        sig.update(m(19), "Mail", {repo: 2.0})            # HEAD log changed: a commit
+        self.assertEqual(sig.recent_break(m(19)), "commit")
+        # A meeting holds every prompt, even off-break ones and a long pause...
+        sig.update(m(20), "zoom.us", {})
+        self.assertTrue(sig.in_meeting)
+        plain = {"at": m(20).isoformat(timespec="minutes")}
+        self.assertFalse(buddy.ready_to_ask(self.cfg, plain, m(21), 500.0, sig))
+        self.assertTrue(buddy.ready_to_ask(self.cfg, plain, m(20 + self.cfg.stale_after - 1), 0.0, sig))
+        # ...and leaving it, however short, is a break.
+        sig.update(m(22), "Code", {})
+        self.assertEqual(sig.recent_break(m(22)), "app switch")
+        self.assertTrue(buddy.ready_to_ask(self.cfg, plain, m(22), 0.0, sig))
+        # Unknown app (None) changes nothing.
+        sig.update(m(23), None, {})
+        self.assertEqual(sig.app, "Code")
+        self.assertEqual(buddy.repo_heads(self.cfg), {})
+
     def test_week_summary(self):
         d = Doubts(self.cfg.doubts_file)
         mon, wed, fri = datetime(2026, 11, 30, 9), datetime(2026, 12, 2, 9), datetime(2026, 12, 4, 17)

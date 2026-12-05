@@ -58,6 +58,44 @@ def _linux() -> float | None:
     return None
 
 
+def _front_macos() -> str | None:
+    asn = _run(["lsappinfo", "front"])
+    out = asn and _run(["lsappinfo", "info", "-only", "name", asn.strip()])
+    m = out and re.search(r'"LSDisplayName"="([^"]*)"', out)
+    return m.group(1) if m else None
+
+
+def _front_windows() -> str | None:
+    import ctypes
+    hwnd = ctypes.windll.user32.GetForegroundWindow()
+    n = ctypes.windll.user32.GetWindowTextLengthW(hwnd)
+    buf = ctypes.create_unicode_buffer(n + 1)
+    ctypes.windll.user32.GetWindowTextW(hwnd, buf, n + 1)
+    # Window titles look like "Doc - App"; the app is usually the last part.
+    return buf.value.rsplit(" - ", 1)[-1] or None
+
+
+def _front_linux() -> str | None:
+    if shutil.which("xdotool"):
+        out = _run(["xdotool", "getactivewindow", "getwindowclassname"])
+        return out.strip() or None if out else None
+    return None
+
+
+def frontmost_app() -> str | None:
+    """Name of the app in front ("Zoom", "Code"...), or None if unknown.
+    Needs no permissions: lsappinfo on macOS, the window title on Windows,
+    xdotool on Linux (X11)."""
+    try:
+        if sys.platform == "darwin":
+            return _front_macos()
+        if sys.platform == "win32":
+            return _front_windows()
+        return _front_linux()
+    except Exception:
+        return None
+
+
 def idle_seconds() -> float | None:
     try:
         if sys.platform == "darwin":
@@ -70,4 +108,4 @@ def idle_seconds() -> float | None:
 
 
 if __name__ == "__main__":
-    print(idle_seconds())
+    print(f"idle {idle_seconds()} s, front app {frontmost_app()!r}")

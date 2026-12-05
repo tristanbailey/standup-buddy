@@ -95,11 +95,11 @@ Format: `- [ ] T-NN: what it is (requirement IDs)`
 - [x] T-06: Friday weekly review that reads the week's journal and `doubts.md` back to you (R9, R11)
 - [x] T-07: Track skip and snooze rates, and send fewer prompts when they rise (R3)
 - [x] T-12: Let Claude make the follow-up calls the regexes make now: plan with no time, "not yet" answers, tasks in free text (R7, R10)
+- [x] T-08: Better break detection: app switches, a meeting ending, a git commit (R4)
 - [x] T-10: Weekend mode: a separate set of prompts and windows for personal tasks on Saturday and Sunday, with its own tone and task list (R1, R5, R6, R10, R14)
 - [x] T-11: Explore how Claude might write the prompts; built a prototype that writes the next question ahead through the Claude Code CLI, one conversation per day (R6, R12, R13)
 
 ### To do
 
 - [ ] T-05: Optional LLM mode: run the T-11 prototype with `ab_split = 0.5` for two weeks, compare skips, snoozes and plans-with-a-when against templates, then keep, tune or drop it (R6, R13)
-- [ ] T-08: Better break detection: app switches, a meeting ending, a git commit (R4)
 - [ ] T-09: Tray icon showing the next check-in time (R3)

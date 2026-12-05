@@ -73,6 +73,9 @@ class Config:
     park_minutes: int
     break_idle: int
     break_wait: int
+    meeting_apps: list[str]
+    switch_after: int
+    watch_repos: list[Path]
     windows: list[Window]
     journal_dir: Path
     tasks_file: Path
@@ -128,6 +131,9 @@ class Config:
             break_idle=int(day.get("break_idle_seconds", 45)),
             # Keep the wait under stale_after, or a waiting prompt would be dropped.
             break_wait=max(0, min(int(day.get("break_wait_minutes", 15)), stale_after - 1)),
+            meeting_apps=[a.lower() for a in day.get("meeting_apps", DEFAULT_MEETING_APPS)],
+            switch_after=int(day.get("switch_after_minutes", 10)),
+            watch_repos=[Path(r).expanduser() for r in day.get("watch_repos", [])],
             windows=windows,
             journal_dir=base / files.get("journal_dir", "journal"),
             tasks_file=base / files.get("tasks_file", "tasks.md"),
@@ -182,16 +188,83 @@ def build_schedule(cfg: Config, day: date, rng: random.Random, drop_share: float
              "on_break": w.on_break} for t, w in chosen]
 
 
-def ready_to_ask(cfg: Config, item: dict, now: datetime, idle: float | None) -> bool:
-    """Should a due prompt pop up now? Prompts from an `on_break` window wait
-    for a natural break: no keyboard or mouse input for break_idle seconds.
-    They give up waiting after break_wait minutes, and fire at once when idle
-    time can't be read on this machine."""
+DEFAULT_MEETING_APPS = ["zoom.us", "zoom", "microsoft teams", "teams", "webex", "facetime",
+                        "google meet", "skype", "whereby"]
+
+
+class BreakSignals:
+    """Clues to a natural break besides an input pause, fed each tick:
+    - switching app after a long stretch in one (a task boundary), or
+      leaving a meeting app;
+    - a git commit in one of the watched repos;
+    - and the opposite: a meeting app in front means "not now"."""
+
+    def __init__(self, cfg: Config):
+        self.cfg = cfg
+        self.app: str | None = None
+        self.since: datetime | None = None     # when the current app came to the front
+        self.switched_at: datetime | None = None
+        self.commit_at: datetime | None = None
+        self.heads: dict[Path, float] = {}
+
+    def is_meeting(self, app: str | None) -> bool:
+        a = (app or "").lower()
+        return any(m in a for m in self.cfg.meeting_apps) if a else False
+
+    def update(self, now: datetime, app: str | None, heads: dict[Path, float]) -> None:
+        if app and app != self.app:
+            stayed = now - self.since if self.since else timedelta(0)
+            if self.app and (stayed >= timedelta(minutes=self.cfg.switch_after) or self.is_meeting(self.app)):
+                self.switched_at = now
+            self.app, self.since = app, now
+        for repo, mtime in heads.items():
+            if repo in self.heads and mtime > self.heads[repo]:
+                self.commit_at = now
+            self.heads[repo] = mtime
+
+    @property
+    def in_meeting(self) -> bool:
+        return self.is_meeting(self.app)
+
+    def recent_break(self, now: datetime) -> str | None:
+        """Which signal says now is a break, if any (in the last 2 minutes)."""
+        recent = timedelta(minutes=2)
+        if self.commit_at and now - self.commit_at <= recent:
+            return "commit"
+        if self.switched_at and now - self.switched_at <= recent:
+            return "app switch"
+        return None
+
+
+def repo_heads(cfg: Config) -> dict[Path, float]:
+    """mtime of .git/logs/HEAD for each watched repo (it changes on commit)."""
+    out = {}
+    for repo in cfg.watch_repos:
+        try:
+            out[repo] = (repo / ".git" / "logs" / "HEAD").stat().st_mtime
+        except OSError:
+            pass
+    return out
+
+
+def ready_to_ask(cfg: Config, item: dict, now: datetime, idle: float | None,
+                 signals: BreakSignals | None = None) -> bool:
+    """Should a due prompt pop up now?
+
+    - Any prompt waits while a meeting app is in front, up to just before it
+      would go stale.
+    - Prompts from an `on_break` window wait for a natural break: no keyboard
+      or mouse input for break_idle seconds, an app switch after a long
+      stretch, or a commit in a watched repo. They give up waiting after
+      break_wait minutes, and fire at once when idle time can't be read."""
+    waited = now - datetime.fromisoformat(item["at"])
+    if signals and signals.in_meeting and waited < timedelta(minutes=cfg.stale_after - 1):
+        return False
     if not item.get("on_break") or idle is None:
         return True
-    if idle >= cfg.break_idle:
+    if idle >= cfg.break_idle or (signals and signals.recent_break(now)):
         return True
-    return now - datetime.fromisoformat(item["at"]) >= timedelta(minutes=cfg.break_wait)
+    return waited >= timedelta(minutes=cfg.break_wait)
 
 
 def default_park_time(cfg: Config, now: datetime) -> datetime:

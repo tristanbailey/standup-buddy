@@ -22,6 +22,13 @@ stale_after_minutes = 30
 # break_wait_minutes, Sam asks anyway. (Kept below stale_after_minutes.)
 break_idle_seconds = 45
 break_wait_minutes = 15
+# Other signs of a natural break, for on_break windows: switching app after
+# switch_after_minutes in one app, or a git commit in one of watch_repos.
+# And a sign it's *not* a good moment: while one of meeting_apps is in front,
+# no prompt pops up (until it would go stale). Leaving a meeting counts as a break.
+switch_after_minutes = 10
+watch_repos = []          # e.g. ["~/code/my-project"]
+# meeting_apps = ["zoom.us", "microsoft teams", "webex", "facetime", "google meet"]
 # Easing off: if lately you've skipped, missed or snoozed a lot (more than
 # ease_off_at of prompts over the last 7 days), Sam leaves out a third to a half
 # of the mid-day prompts until that settles. Kick-off, wrap-up and review stay.

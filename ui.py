@@ -15,7 +15,8 @@ from buddy import (KIND_LABEL, week_summary, Config, Doubts, State, append_entry
                    add_tasks, default_park_time, log_event, parse_clock, plain_text, process_answer,
                    ready_to_ask, rename_task, snippet)
 from claude_writer import ClaudeSettings, ClaudeWriter
-from idle import idle_seconds
+from buddy import BreakSignals, repo_heads
+from idle import frontmost_app, idle_seconds
 
 FONT = "TkDefaultFont"
 
@@ -212,6 +213,7 @@ class App:
         self.root.withdraw()
         self.busy = False
         self.writer = ClaudeWriter(cfg, state, ClaudeSettings.from_raw(cfg.claude), doubts)
+        self.signals = BreakSignals(cfg)
 
     @property
     def cfg(self) -> Config:
@@ -464,6 +466,7 @@ class App:
         if self.busy:
             return
         now = datetime.now()
+        self.signals.update(now, frontmost_app(), repo_heads(self.base_cfg))
         schedule = self.state.today(now)
         if self.state.paused(now):
             return
@@ -486,7 +489,8 @@ class App:
             log_event(self.cfg, datetime.fromisoformat(item["at"]), item["kind"], "missed")
             self.state.set_last("missed")
             return
-        if not ready_to_ask(self.cfg, item, now, idle_seconds() if item.get("on_break") else None):
+        if not ready_to_ask(self.cfg, item, now, idle_seconds() if item.get("on_break") else None,
+                            self.signals):
             if len(due) > 1:
                 self.state.save()  # keep the older ones marked missed
             return

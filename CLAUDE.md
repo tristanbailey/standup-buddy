@@ -28,7 +28,7 @@ python3 idle.py                 # print current input-idle seconds
 - **`prompts.py`** is pure text generation. Templates use `[a|b|c]` choices and `{field}` placeholders. A template whose fields are missing from the context is skipped (`usable`). `compose(kind, ctx, rng, avoid)` returns opener + question + stakes. Heuristics such as `lacks_when`, `sounds_not_done` and `positive` (which rewrites obligation and avoidance wording) decide follow-ups.
 - **`doubts.py`**: `Doubts` stores nagging thoughts in `.doubts.json` and re-renders `doubts.md` from it on each save. Modes are park, count, rate and note.
 - **`ui.py`** holds the tkinter `App`/`Card`. `App._tick` polls the schedule. Windows with `on_break` wait until `idle.idle_seconds()` ≥ `break_idle_seconds`, up to `break_wait_minutes` (`buddy.ready_to_ask`). Stale prompts are dropped. The UI calls into `buddy`/`doubts` and keeps no logic of its own.
-- **`idle.py`** finds input-idle time per platform (macOS `ioreg`, Windows `GetLastInputInfo`, Linux `xprintidle`/GNOME). It returns `None` and never raises when idle time isn't available. Callers then fire on time.
+- **`idle.py`** finds input-idle time and the frontmost app per platform (macOS `ioreg`, Windows `GetLastInputInfo`, Linux `xprintidle`/GNOME). It returns `None` and never raises when idle time isn't available. Callers then fire on time.
 
 Tests (`tests/test_buddy.py`) copy the real `config.toml` into a temp dir and pass explicit `datetime`/`random.Random` values. Keep new logic in `buddy.py`/`prompts.py`/`doubts.py` so it can be tested the same way, not in `ui.py`.
 
