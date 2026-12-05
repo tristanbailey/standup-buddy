@@ -1,0 +1,5 @@
+journal/
+.buddy-state.json
+.doubts.json
+doubts.md
+__pycache__/

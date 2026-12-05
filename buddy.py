@@ -4,7 +4,8 @@ set windows, and writes your answers to one markdown file per week.
 
     python buddy.py                 run in the background (the normal mode)
     python buddy.py ask [kind]      pop a question now (kind: start, checkin,
-                                    later, progress, wrapup, review)
+                                    later, progress, wrapup, review, mind)
+    python buddy.py mind            note a nagging thought right now
     python buddy.py schedule        show today's planned check-ins
     python buddy.py preview [kind]  print sample questions without a popup
     python buddy.py pause [today|45m|2h]   /   python buddy.py resume
@@ -25,11 +26,13 @@ from datetime import date, datetime, time, timedelta
 from pathlib import Path
 
 import prompts
+from doubts import Doubts
 
 HERE = Path(__file__).resolve().parent
 KINDS = list(prompts.QUESTIONS)
 KIND_LABEL = {"start": "kick-off", "checkin": "check-in", "later": "what's next",
-              "progress": "progress", "wrapup": "wrap-up", "review": "end of day"}
+              "progress": "progress", "wrapup": "wrap-up", "review": "end of day",
+              "mind": "on your mind", "parked": "parked thought"}
 DAY_ABBR = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 
 
@@ -57,13 +60,16 @@ class Config:
     stakeholder: str
     project: str
     weekdays: list[str]
+    day_start: time
     day_end: time
     min_gap: int
     snooze: int
     stale_after: int
+    park_minutes: int
     windows: list[Window]
     journal_dir: Path
     tasks_file: Path
+    doubts_file: Path
     state_file: Path
 
     @classmethod
@@ -82,13 +88,16 @@ class Config:
             stakeholder=col.get("stakeholder", "the client"),
             project=col.get("project", "the project"),
             weekdays=day.get("weekdays", DAY_ABBR[:5]),
+            day_start=hhmm(day.get("start", "09:00")),
             day_end=hhmm(day.get("end", "17:30")),
             min_gap=int(day.get("min_gap_minutes", 25)),
             snooze=int(day.get("snooze_minutes", 10)),
             stale_after=int(day.get("stale_after_minutes", 30)),
+            park_minutes=int(day.get("park_minutes", 120)),
             windows=windows,
             journal_dir=base / files.get("journal_dir", "journal"),
             tasks_file=base / files.get("tasks_file", "tasks.md"),
+            doubts_file=base / files.get("doubts_file", "doubts.md"),
             state_file=base / ".buddy-state.json",
         )
 
@@ -116,8 +125,44 @@ def build_schedule(cfg: Config, day: date, rng: random.Random) -> list[dict]:
     return [{"at": t.isoformat(timespec="minutes"), "kind": k, "status": "pending"} for t, k in chosen]
 
 
+def default_park_time(cfg: Config, now: datetime) -> datetime:
+    """now + park_minutes, rounded to the quarter hour, kept inside the work
+    day; after hours it rolls to tomorrow morning."""
+    t = now + timedelta(minutes=cfg.park_minutes)
+    t = t.replace(second=0, microsecond=0) + timedelta(minutes=(15 - t.minute % 15) % 15)
+    latest = datetime.combine(now.date(), cfg.day_end) - timedelta(minutes=15)
+    morning = datetime.combine(now.date(), cfg.day_start) + timedelta(minutes=30)
+    if t < morning:
+        t = morning
+    elif t > latest:
+        t = latest if latest - now >= timedelta(minutes=30) else \
+            datetime.combine(now.date() + timedelta(days=1), cfg.day_start) + timedelta(minutes=30)
+    return t
+
+
+def parse_clock(text: str, now: datetime) -> datetime | None:
+    """'16:00', '4pm', '9:30am', 'tomorrow 9:30' -> next datetime at that time."""
+    s = text.strip().lower()
+    tomorrow = s.startswith("tomorrow")
+    s = s.removeprefix("tomorrow").strip()
+    m = re.fullmatch(r"(\d{1,2})(?::?(\d{2}))?\s*(am|pm)?", s)
+    if not m:
+        return None
+    h, mi = int(m.group(1)), int(m.group(2) or 0)
+    if m.group(3) == "pm" and h < 12:
+        h += 12
+    if m.group(3) == "am" and h == 12:
+        h = 0
+    if h > 23 or mi > 59:
+        return None
+    t = datetime.combine(now.date(), time(h, mi))
+    if tomorrow or t <= now:
+        t += timedelta(days=1)
+    return t
+
+
 # ---------------------------------------------------------------------------
-# State (schedule for today, recently used questions, pause)
+# State (today's schedule, recently used questions, pause, last outcome)
 # ---------------------------------------------------------------------------
 
 class State:
@@ -136,6 +181,7 @@ class State:
         if self.data.get("date") != now.date().isoformat():
             self.data["date"] = now.date().isoformat()
             self.data["schedule"] = build_schedule(self.cfg, now.date(), random.Random())
+            self.data["last_status"] = None
             self.save()
         return self.data["schedule"]
 
@@ -145,6 +191,13 @@ class State:
 
     def remember(self, template: str) -> None:
         self.data["recent"] = (self.data["recent"] + [template])[-15:]
+        self.save()
+
+    def returning(self) -> bool:
+        return self.data.get("last_status") in ("skipped", "missed")
+
+    def set_last(self, status: str) -> None:
+        self.data["last_status"] = status
         self.save()
 
 
@@ -171,22 +224,26 @@ def week_heading(d: date) -> str:
     return f"# Week {w}, {y} · {monday.day} {monday:%b} – {sunday.day} {sunday:%b}"
 
 
-def append_entry(cfg: Config, when: datetime, kind: str, question: str, answer: str) -> Path:
+def append_entry(cfg: Config, when: datetime, kind: str,
+                 pairs: list[tuple[str, str]], notes: list[str] | None = None) -> Path:
+    """One entry: a question/answer pair, plus any follow-ups and notes."""
     path = week_file(cfg, when.date())
     path.parent.mkdir(parents=True, exist_ok=True)
     text = path.read_text(encoding="utf-8") if path.exists() else week_heading(when.date()) + "\n"
     if day_heading(when.date()) not in text:
         text = text.rstrip("\n") + f"\n\n{day_heading(when.date())}\n"
-    body = answer.strip() or "_(skipped)_"
-    text = text.rstrip("\n") + (
-        f"\n\n### {when:%H:%M} · {kind}\n> **{cfg.boss}:** {question}\n\n{body}\n"
-    )
+    body = []
+    for question, answer in pairs:
+        body.append(f"> **{cfg.boss}:** {question}\n\n{answer.strip() or '_(skipped)_'}")
+    for note in notes or []:
+        body.append(f"_{note}_")
+    text = text.rstrip("\n") + f"\n\n### {when:%H:%M} · {kind}\n" + "\n\n".join(body) + "\n"
     path.write_text(text, encoding="utf-8")
     return path
 
 
 def todays_answers(cfg: Config, d: date) -> list[tuple[str, str]]:
-    """[(kind, answer), ...] for today, oldest first, skips excluded."""
+    """[(kind, first answer), ...] for today, oldest first, skips excluded."""
     path = week_file(cfg, d)
     if not path.exists():
         return []
@@ -202,8 +259,10 @@ def todays_answers(cfg: Config, d: date) -> list[tuple[str, str]]:
     # parts = [preamble, time, kind, body, time, kind, body, ...]
     for i in range(1, len(parts) - 2, 3):
         kind, body = parts[i + 1], parts[i + 2]
-        lines = [l for l in body.strip().splitlines() if not l.startswith(">")]
-        answer = "\n".join(lines).strip()
+        # first answer = the lines between the first question and the next one
+        chunks = re.split(r"^> .*$", body.strip(), flags=re.M)
+        answer = chunks[1].strip() if len(chunks) > 1 else ""
+        answer = "\n".join(l for l in answer.splitlines() if not l.startswith("_")).strip()
         if answer and answer != "_(skipped)_":
             out.append((kind, answer))
     return out
@@ -227,17 +286,25 @@ def open_tasks(cfg: Config) -> list[str]:
     return out
 
 
-def tick_task(cfg: Config, task: str) -> bool:
+def _edit_task(cfg: Config, task: str, fn) -> bool:
     if not cfg.tasks_file.exists():
         return False
     lines = cfg.tasks_file.read_text(encoding="utf-8").splitlines()
     for i, line in enumerate(lines):
         m = TASK_RE.match(line)
         if m and m.group(2) == " " and m.group(4).strip() == task:
-            lines[i] = f"{m.group(1)}x{m.group(3)}{m.group(4)}"
+            lines[i] = fn(m)
             cfg.tasks_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
             return True
     return False
+
+
+def tick_task(cfg: Config, task: str) -> bool:
+    return _edit_task(cfg, task, lambda m: f"{m.group(1)}x{m.group(3)}{m.group(4)}")
+
+
+def rename_task(cfg: Config, task: str, new: str) -> bool:
+    return _edit_task(cfg, task, lambda m: f"{m.group(1)} {m.group(3)}{new}")
 
 
 def add_tasks(cfg: Config, items: list[str]) -> None:
@@ -248,12 +315,23 @@ def add_tasks(cfg: Config, items: list[str]) -> None:
     cfg.tasks_file.write_text(existing, encoding="utf-8")
 
 
-DONE_RE = re.compile(r"^\s*(y|yes|yep|yeah|yup|done|finished|complete|completed|shipped|landed)\b", re.I)
+DONE_RE = re.compile(r"^\s*(y|yes|yep|yeah|yup|done|finished|complete|completed|shipped|landed|it did)\b", re.I)
+NO_RE = re.compile(r"^\s*(n|no|nope|nah|not really|didn'?t|it didn'?t|never)\b", re.I)
+NOTHING_RE = re.compile(r"^\s*(no|nope|nah|nothing|none|not really|all good|nothing much|n/?a)\W*$", re.I)
 
 
-def new_tasks_in(answer: str) -> list[str]:
-    """Lines starting with '+' in an answer become new tasks."""
-    return [l.strip()[1:].strip() for l in answer.splitlines() if l.strip().startswith("+") and l.strip()[1:].strip()]
+def marked_lines(answer: str, mark: str) -> list[str]:
+    """Lines starting with '+' (new task) or '?' (a nagging thought)."""
+    out = []
+    for line in answer.splitlines():
+        s = line.strip()
+        if s.startswith(mark) and s[1:].strip():
+            out.append(s[1:].strip())
+    return out
+
+
+def plain_text(answer: str) -> str:
+    return "\n".join(l for l in answer.splitlines() if not l.strip()[:1] in ("+", "?")).strip()
 
 
 # ---------------------------------------------------------------------------
@@ -267,171 +345,98 @@ def snippet(text: str, limit: int = 60) -> str:
     return f"\u201c{first}\u201d"
 
 
-def build_context(cfg: Config, now: datetime, rng: random.Random) -> tuple[dict, str | None]:
-    answers = todays_answers(cfg, now.date())
+def build_context(cfg: Config, now: datetime, rng: random.Random,
+                  doubts: Doubts | None = None, returning: bool = False) -> tuple[dict, dict]:
+    """Returns (ctx for the templates, meta: which task/doubt was offered)."""
     latest = {}
-    for kind, ans in answers:
+    for kind, ans in todays_answers(cfg, now.date()):
         latest[kind] = ans
     tasks = open_tasks(cfg)
+    negative = [t for t in tasks if prompts.positive(t)[1]]
     task = rng.choice(tasks) if tasks else None
+    neg_task = rng.choice(negative) if negative else None
     mins_left = int((datetime.combine(now.date(), cfg.day_end) - now).total_seconds() // 60)
     mins_left = max(5, round(mins_left / 5) * 5)
+    rated = doubts.rated_to_check() if doubts else []
+    rated_d = rng.choice(rated) if rated else None
+    top = doubts.most_counted() if doubts else None
     ctx = {
         "name": cfg.name, "boss": cfg.boss, "stakeholder": cfg.stakeholder, "project": cfg.project,
-        "day": f"{now:%A}", "period": "morning" if now.hour < 12 else "afternoon",
-        "mins_left": mins_left,
+        "day": f"{now:%A}", "mins_left": mins_left, "returning": returning,
         "plan": snippet(latest["start"]) if "start" in latest else None,
         "doing": snippet(latest["checkin"]) if "checkin" in latest else None,
         "later": snippet(latest["later"]) if "later" in latest else None,
         "task": f"\u201c{task}\u201d" if task else None,
+        "neg_task": f"\u201c{neg_task}\u201d" if neg_task else None,
+        "rated_doubt": snippet(rated_d["text"]) if rated_d else None,
+        "likely": rated_d["likely"] if rated_d else None,
+        "top_doubt": snippet(top["text"]) if top else None,
+        "top_count": top["count"] if top else None,
     }
-    return ctx, task
+    meta = {"task": task, "neg_task": neg_task,
+            "rated_doubt": rated_d["id"] if rated_d else None,
+            "top_doubt": top["id"] if top else None}
+    return ctx, meta
 
 
 # ---------------------------------------------------------------------------
-# The popup
+# What to do with an answer (no UI here, so it can be tested)
 # ---------------------------------------------------------------------------
 
-class Asker:
-    """Owns the Tk root. In run mode it polls the schedule with root.after so
-    everything stays on the main thread (required on macOS)."""
+@dataclass
+class Outcome:
+    followups: list[str] = field(default_factory=list)   # prompts.FOLLOWUPS keys
+    rewords: list[str] = field(default_factory=list)     # tasks to reword positively
+    thoughts: list[str] = field(default_factory=list)    # nagging thoughts to handle
+    notes: list[str] = field(default_factory=list)       # lines for the journal
 
-    def __init__(self, cfg: Config, state: State):
-        try:
-            import tkinter as tk  # imported lazily so `preview`/`schedule` work headless
-        except ImportError:
-            v = f"{sys.version_info.major}.{sys.version_info.minor}"
-            sys.exit(f"This Python ({sys.executable}) has no Tk support, which the popup needs.\n"
-                     f"Homebrew users: brew install python-tk@{v}")
-        self.tk = tk
-        self.cfg, self.state = cfg, state
-        self.root = tk.Tk()
-        self.root.withdraw()
-        self.open = False
 
-    # -- one question ------------------------------------------------------
-    def ask(self, kind: str, on_close=None) -> None:
-        tk = self.tk
-        now = datetime.now()
-        rng = random.Random()
-        ctx, task = build_context(self.cfg, now, rng)
-        message, template = prompts.compose(kind, ctx, rng, self.state.data["recent"])
-        asked_about_task = task if "{task}" in template else None
-        self.open = True
+def process_answer(cfg: Config, doubts: Doubts, kind: str, template: str, meta: dict,
+                   answer: str) -> Outcome:
+    out = Outcome()
+    fields = prompts.fields_in(template)
+    main = plain_text(answer)
 
-        win = tk.Toplevel(self.root)
-        win.title(f"{self.cfg.boss} · {KIND_LABEL[kind]}")
-        win.attributes("-topmost", True)
-        win.resizable(True, True)
-        pad = {"padx": 14}
+    if "task" in fields and meta.get("task") and DONE_RE.match(main):
+        if tick_task(cfg, meta["task"]):
+            out.notes.append(f"Ticked off: {meta['task']}")
 
-        tk.Label(win, text=f"{self.cfg.boss}  ·  {now:%H:%M}", font=("TkDefaultFont", 10, "bold"),
-                 fg="#666", anchor="w").pack(fill="x", pady=(12, 2), **pad)
-        tk.Label(win, text=message, wraplength=600, justify="left", anchor="w",
-                 font=("TkDefaultFont", 13)).pack(fill="x", pady=(0, 10), **pad)
-        box = tk.Text(win, width=56, height=6, wrap="word", font=("TkDefaultFont", 12),
-                      relief="solid", borderwidth=1)
-        box.pack(fill="both", expand=True, **pad)
-        tk.Label(win, text="Ctrl/\u2318+Enter to send  \u00b7  start a line with + to add a task",
-                 fg="#888", font=("TkDefaultFont", 9), anchor="w").pack(fill="x", pady=(4, 0), **pad)
+    if "neg_task" in fields and meta.get("neg_task") and main and not NOTHING_RE.match(main):
+        new, still_neg = prompts.positive(main.splitlines()[0])
+        if rename_task(cfg, meta["neg_task"], new):
+            out.notes.append(f"Reworded task: \u201c{meta['neg_task']}\u201d \u2192 \u201c{new}\u201d")
+            if still_neg:
+                out.rewords.append(new)
 
-        def finish(answer: str | None, status: str):
-            self.state.remember(template)
-            if answer is not None:
-                append_entry(self.cfg, now, kind, message, answer)
-                add_tasks(self.cfg, new_tasks_in(answer))
-                if asked_about_task and DONE_RE.match(answer):
-                    tick_task(self.cfg, asked_about_task)
-            win.destroy()
-            self.open = False
-            if on_close:
-                on_close(status)
+    if "rated_doubt" in fields and meta.get("rated_doubt") and main:
+        happened = True if DONE_RE.match(main) else False if NO_RE.match(main) else None
+        doubts.settle(meta["rated_doubt"], "checked", main, happened)
+        label = {True: "it happened", False: "it didn't happen", None: "checked"}[happened]
+        out.notes.append(f"Reality check: {label}")
 
-        def send(_e=None):
-            finish(box.get("1.0", "end").strip(), "answered")
-            return "break"
+    # "+ thing" lines become tasks, reworded to drop "need to / don't forget to".
+    new_tasks = []
+    for item in marked_lines(answer, "+"):
+        clean, still_neg = prompts.positive(item)
+        new_tasks.append(clean)
+        if still_neg:
+            out.rewords.append(clean)
+    if new_tasks:
+        add_tasks(cfg, new_tasks)
+        out.notes.append("Added task" + ("s" if len(new_tasks) > 1 else "") + ": "
+                         + ", ".join(f"\u201c{t}\u201d" for t in new_tasks))
 
-        def skip():
-            finish("", "skipped")
+    # "? thing" lines, or the answer to an on-your-mind question, are thoughts.
+    out.thoughts = marked_lines(answer, "?")
+    if kind == "mind" and "top_doubt" not in fields and main and not NOTHING_RE.match(main):
+        out.thoughts.insert(0, main)
 
-        def snooze():
-            win.destroy()
-            self.open = False
-            if on_close:
-                on_close("snoozed")
-
-        def out_today():
-            finish("_(out for the rest of the day)_", "out")
-
-        row = tk.Frame(win)
-        row.pack(fill="x", pady=12, **pad)
-        tk.Button(row, text="Send", width=8, command=send, default="active").pack(side="right")
-        tk.Button(row, text=f"Snooze {self.cfg.snooze}m", command=snooze).pack(side="right", padx=6)
-        tk.Button(row, text="Skip", command=skip).pack(side="right")
-        tk.Button(row, text="Done for today", command=out_today).pack(side="left")
-
-        for seq in ("<Control-Return>", "<Command-Return>"):
-            try:
-                win.bind(seq, send)
-            except tk.TclError:
-                pass
-        win.bind("<Escape>", lambda e: snooze())
-        win.protocol("WM_DELETE_WINDOW", snooze)
-
-        win.update_idletasks()
-        x = win.winfo_screenwidth() - win.winfo_reqwidth() - 40
-        win.geometry(f"+{max(x, 0)}+60")
-        win.bell()
-        win.lift()
-        win.focus_force()
-        box.focus_set()
-
-    # -- background loop ---------------------------------------------------
-    def run(self) -> None:
-        self.tick()
-        self.root.mainloop()
-
-    def tick(self) -> None:
-        try:
-            self._tick()
-        finally:
-            self.root.after(20_000, self.tick)
-
-    def _tick(self) -> None:
-        if self.open:
-            return
-        now = datetime.now()
-        schedule = self.state.today(now)
-        if self.state.paused(now):
-            return
-        due = [s for s in schedule if s["status"] == "pending" and datetime.fromisoformat(s["at"]) <= now]
-        if not due:
-            return
-        # Only fire the most recent one; anything older is dropped.
-        for s in due[:-1]:
-            s["status"] = "missed"
-        item = due[-1]
-        if now - datetime.fromisoformat(item["at"]) > timedelta(minutes=self.cfg.stale_after):
-            item["status"] = "missed"
-            self.state.save()
-            return
-        item["status"] = "asking"
-        self.state.save()
-
-        def closed(status: str):
-            if status == "snoozed":
-                item["status"] = "pending"
-                item["at"] = (datetime.now() + timedelta(minutes=self.cfg.snooze)).isoformat(timespec="minutes")
-            elif status == "out":
-                item["status"] = "answered"
-                for s in schedule:
-                    if s["status"] == "pending":
-                        s["status"] = "cancelled"
-            else:
-                item["status"] = status
-            self.state.save()
-
-        self.ask(item["kind"], closed)
+    # One round of follow-ups, at most.
+    if kind in ("start", "later") and "neg_task" not in fields and prompts.lacks_when(main):
+        out.followups.append("when")
+    elif kind in ("progress", "wrapup", "checkin") and main and prompts.sounds_not_done(main):
+        out.followups += ["obstacle", "ifthen"]
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -454,6 +459,7 @@ def main(argv: list[str] | None = None) -> None:
     sub = ap.add_subparsers(dest="cmd")
     sub.add_parser("run")
     a = sub.add_parser("ask"); a.add_argument("kind", nargs="?", choices=KINDS, default="checkin")
+    sub.add_parser("mind")
     sub.add_parser("schedule")
     p = sub.add_parser("preview"); p.add_argument("kind", nargs="?", choices=KINDS)
     p.add_argument("-n", type=int, default=6)
@@ -463,6 +469,7 @@ def main(argv: list[str] | None = None) -> None:
 
     cfg = Config.load(args.config)
     state = State(cfg)
+    doubts = Doubts(cfg.doubts_file)
     now = datetime.now()
 
     if args.cmd == "schedule":
@@ -470,7 +477,10 @@ def main(argv: list[str] | None = None) -> None:
         if not sched:
             print("No check-ins today (not a working day in config).")
         for s in sched:
-            print(f"{s['at'][11:]}  {KIND_LABEL[s['kind']]:<12} {s['status']}")
+            print(f"{s['at'][11:]}  {KIND_LABEL[s['kind']]:<13} {s['status']}")
+        for d in doubts.open():
+            if d["mode"] == "park" and not d["park_fired"] and d["park_until"]:
+                print(f"{d['park_until'][11:]}  parked        {snippet(d['text'], 40)}")
         if state.paused(now):
             print(f"\nPaused until {state.data['paused_until'][11:16]}")
     elif args.cmd == "preview":
@@ -479,7 +489,7 @@ def main(argv: list[str] | None = None) -> None:
         for kind in [args.kind] if args.kind else KINDS:
             print(f"\n[{kind}]")
             for _ in range(args.n):
-                ctx, _task = build_context(cfg, now, rng)
+                ctx, _meta = build_context(cfg, now, rng, doubts)
                 msg, tpl = prompts.compose(kind, ctx, rng, recent)
                 recent = (recent + [tpl])[-8:]
                 print(" -", msg)
@@ -492,12 +502,17 @@ def main(argv: list[str] | None = None) -> None:
         state.data.pop("paused_until", None)
         state.save()
         print("Resumed.")
-    elif args.cmd == "ask":
-        asker = Asker(cfg, state)
-        asker.ask(args.kind, lambda _s: asker.root.quit())
-        asker.root.mainloop()
     else:
-        Asker(cfg, state).run()
+        from ui import App  # tkinter is only needed for the popup commands
+        app = App(cfg, state, doubts)
+        if args.cmd == "ask":
+            app.ask(args.kind, on_close=lambda _s: app.root.quit())
+            app.root.mainloop()
+        elif args.cmd == "mind":
+            app.mind(on_close=lambda _s: app.root.quit())
+            app.root.mainloop()
+        else:
+            app.run()
 
 
 if __name__ == "__main__":

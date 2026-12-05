@@ -1,6 +1,15 @@
 # Standup Buddy
 
-A faux colleague ("Sam") who pops up at random times inside set windows during your working day, asks what you're doing, what's next, whether it's done, pushes you to finish near the end of the day, and asks what you got done. Your answers go into one markdown file per week.
+A faux colleague ("Sam") who pops up at random times inside set windows during your working day. Sam asks:
+
+- what you're doing
+- what's next, and when
+- whether things are done
+- what's left as the day ends
+- what you achieved
+- what's taking up space in your head
+
+Answers go into one markdown file per week. Nagging thoughts go into `doubts.md`, together with what you chose to do with each one.
 
 No dependencies: Python 3.11+ with tkinter.
 
@@ -9,32 +18,49 @@ No dependencies: Python 3.11+ with tkinter.
 | Piece | What it does |
 |---|---|
 | **Windows** (`config.toml`) | Each `[[window]]` has a kind, a start/end time and a count. Every morning the app picks random times inside each window, at least `min_gap_minutes` apart. A narrow window (09:00–09:20) gives "around a set time". A wide one gives "sometime this morning". |
-| **Kinds** | `start` (plan for the day) · `checkin` (what are you doing now) · `later` (what's next, and when) · `progress` (is it done yet) · `wrapup` (N minutes left, what can you finish) · `review` (what did you achieve) |
-| **Prompts** (`prompts.py`) | Each prompt is an optional opener, a question, and an optional line about who needs the work ("I'm writing the update for the client this afternoon."). Templates use `[a\|b\|c]` choices, so each kind has hundreds of phrasings. The last 15 questions used aren't asked again. |
-| **Memory** | Sam reads today's journal entries and refers back to what you said: *"This morning you said “finish the parser”. Where are you with that?"* Templates that mention an earlier answer are picked more often once one exists. |
-| **Tasks** (`tasks.md`) | Optional `- [ ]` checklist. Sam sometimes asks about an open item. If your answer starts with yes/done/finished, the item is ticked. Any line of an answer that starts with `+` is added as a new task. |
-| **Journal** | `journal/2026-W49.md`. It has a heading for each day and one entry per prompt, holding the time, the kind, Sam's question and your answer. |
+| **Kinds** | `start` (plan, when, first step) · `checkin` (what now) · `later` (what's next, and when) · `progress` (is it done?) · `wrapup` (N minutes left, what's left?) · `review` (what you achieved, what worked, reality check) · `mind` (what's in your head?) |
+| **Prompts** (`prompts.py`) | Each prompt is an optional opener, a question, and an optional line about who needs your part. Templates use `[a\|b\|c]` choices, so each kind has hundreds of phrasings. The last 15 questions used aren't asked again. |
+| **Memory** | Sam refers back to what you said earlier today, open tasks, and the day's worries. |
+| **Follow-ups** | A plan with no time in it gets a second question: "When will you start, and what's the first step?" A "not yet" answer gets "What got in the way?", then "If that happens again, what will you do?" At most one round of follow-ups per prompt. |
+| **Tasks** (`tasks.md`) | An optional `- [ ]` checklist. Start a line of any answer with `+` to add a task. "Need to / don't forget to / should" is stripped automatically. Tasks about avoiding something ("Stop checking Slack") get a question: what will you do instead? |
+| **On my mind** (`doubts.md`) | Start a line with `?`, press **On my mind…**, answer a `mind` question, or run `python buddy.py mind`. Then pick how to handle the thought (see below). |
+| **Journal** | `journal/2026-W49.md`: a heading for each day and one entry per prompt. Each entry holds Sam's questions, your answers, and notes such as tasks added or reworded and thoughts parked. |
 
-The popup has four buttons:
+### Taking the power out of a nagging thought
+
+Each thought gets one treatment, chosen by you:
+
+- **Park it until 16:00.** Sam brings it back at that time and asks "one thing you can do about it, or can you let it go?" You answer with Sorted, Let it go, or Park again. Until then you don't need to keep carrying it.
+- **Count it.** Each time it comes back, pick it from the "same as before?" list to add one to the tally. Once a thought reaches 3, Sam asks whether it's worth booking ten minutes to deal with it properly.
+- **Rate it.** How likely is it (0–10)? How bad would it be (0–10)? What would you do if it happened? At the end of the day Sam asks what actually happened. `doubts.md` keeps a running score: "2 of 9 rated worries came true."
+- **Just note it.** Naming a thought is often enough.
+
+Any of these can include a **positive version**: what you'll do instead ("Send Priya the outline early" rather than "the client will hate it").
+
+### The popup
+
+The main question has these buttons:
 
 - **Send** (Ctrl/⌘+Enter) saves your answer.
 - **Snooze** asks again in 10 minutes. Closing the window or pressing Esc also snoozes.
 - **Skip** logs the entry as skipped.
+- **On my mind…** opens the thought form.
 - **Done for today** cancels the rest of today's prompts.
 
-If your computer was asleep, only the most recent missed prompt fires, and only if it's less than 30 minutes late.
+After a skip or a missed check-in, the next prompt starts from scratch with no guilt ("No worries about earlier…"). If your computer was asleep, only the most recent missed prompt fires, and only if it's less than 30 minutes late.
 
 ## Setup
 
 ```bash
 python3 buddy.py preview          # sample questions for every kind (no popup)
 python3 buddy.py ask wrapup       # try the popup now
-python3 buddy.py schedule         # today's random times
+python3 buddy.py mind             # note a nagging thought (bind this to a hotkey)
+python3 buddy.py schedule         # today's random times, plus parked thoughts
 python3 buddy.py                  # run (leave it running all day)
 python3 buddy.py pause 2h         # or: pause today / pause 45m;  resume
 ```
 
-Edit `config.toml` first. Set your name, the colleague's name, who they report to (`stakeholder`), the project, your end-of-day time, and the windows.
+Edit `config.toml` first. Set your name, the colleague's name, who they report to (`stakeholder`), the project, your working hours, and the windows.
 
 **tkinter:**
 - **macOS (Homebrew):** run `brew install python-tk`.
@@ -70,14 +96,35 @@ Name=Standup Buddy
 Exec=python3 /home/YOU/standup-buddy/buddy.py
 ```
 
+## Research behind the design
+
+| Design choice | Evidence |
+|---|---|
+| Ask "when" and "what's the first step"; follow up on plans with no time in them | If-then plans: d = 0.65 across 94 studies ([Gollwitzer & Sheeran 2006](https://cancercontrol.cancer.gov/brp/research/constructs/implementation-intentions)) |
+| Frequent check-ins, written answers, reported to "someone" | Progress monitoring: d = 0.40 across 138 studies, stronger when recorded or reported ([Harkin et al. 2016](https://eprints.whiterose.ac.uk/id/eprint/87431/)) |
+| "What do you need to do later, and when?" | Making a plan stops unfinished goals intruding on current work ([Masicampo & Baumeister 2011](https://pubmed.ncbi.nlm.nih.gov/21688924/)) |
+| Celebrate small wins in the review | Progress on meaningful work was the strongest predictor of a good workday, from 12,000 diary entries ([Amabile & Kramer](https://www.library.hbs.edu/working-knowledge/how-small-wins-unleash-creativity)) |
+| End-of-day "what worked, what would you change?" | Short daily reflection improved performance via self-efficacy ([Di Stefano et al.](https://papers.ssrn.com/abstract=2414478)) |
+| Point at what's done early in the day, at what's left late in the day | Small-area hypothesis ([Koo & Fishbach 2012](https://ideas.repec.org/a/oup/jconrs/doi10.1086-663827.html)) |
+| Sam needs your part | People persist longer when a partner relies on them (Köhler effect, [review](https://pmc.ncbi.nlm.nih.gov/articles/PMC4991586)) |
+| No "you must/should"; obligation words stripped from tasks | Controlling language increases pressure and push-back ([PNAS 2022](https://centaur.reading.ac.uk/108743/8/pnas.2111091119.pdf)) |
+| "What got in the way? If it happens again…" | WOOP / mental contrasting with implementation intentions (Oettingen) |
+| Welcome back after a miss | Rewarding a return after a missed workout was the best of 54 gym interventions ([Milkman et al. 2021](https://www.cmu.edu/dietrich/news/news-stories/2021/megastudy-exercise.html)) |
+| Park it | Worry postponement: small effects on worry duration and frequency across 7 RCTs ([Dippel et al. 2024](https://pmc.ncbi.nlm.nih.gov/articles/PMC11303915/); [McGowan & Behar 2013](https://eld.bl.uk/catalog/100170937688_0x000001)) |
+| Count it, note it | Self-monitoring (above); naming a thought lowers its pull ([defusion](https://pubmed.ncbi.nlm.nih.gov/19716550/), [affect labelling](https://pubmed.ncbi.nlm.nih.gov/21534661/)) |
+| Rate it, then check what happened | Worry outcome logging and reality testing (CBT practice) |
+| Varied wording | Identical reminders habituate; diversified ones annoy less ([NSF paper](https://par.nsf.gov/servlets/purl/10176924)) |
+
+Most of these effects are small to moderate, and several come from lab studies. Treat the app as an experiment on yourself: if a kind of prompt doesn't help, change its window or remove it.
+
 ## Customising
 
-- **Questions:** add lines to the `QUESTIONS`, `OPENERS` and `STAKES` lists in `prompts.py`. Templates can use these placeholders: `{name}`, `{boss}`, `{stakeholder}`, `{project}`, `{plan}`, `{doing}`, `{later}`, `{task}`, `{mins_left}` and `{day}`. A template whose placeholder has no value yet is skipped.
-- **A stricter or gentler manager:** change the tone of the stakes lines. They are what make it feel like someone is relying on you.
+- **Questions:** add lines to the `QUESTIONS`, `FOLLOWUPS`, `OPENERS` and `STAKES` lists in `prompts.py`. A template whose placeholder has no value yet is skipped.
 - **Tests:** run `python3 -m unittest discover -s tests`.
 
 ## Ideas for later
 
 - Optional LLM mode: Claude writes each question from your week's journal, with the templates as an offline fallback.
-- A Friday "weekly review" prompt that summarises the week's file.
+- A Friday weekly review that reads the week's file and `doubts.md` back to you.
+- Track skip and snooze rates, and send fewer prompts when they rise.
 - A tray icon showing the next check-in time.
