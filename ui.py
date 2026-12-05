@@ -462,7 +462,7 @@ class App:
     def run(self) -> None:
         if self.base_cfg.tray:
             self.tray = self.start_tray()
-        if self.base_cfg.show_status and not self.tray:
+        if self.base_cfg.wants_strip(bool(self.tray)):
             self.strip = StatusStrip(self)
         self.tick()
         self.poll_commands()

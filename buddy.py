@@ -84,6 +84,7 @@ class Config:
     history_file: Path = Path(".buddy-history.jsonl")
     show_status: bool = False     # the small "next check-in" strip (ui.StatusStrip)
     tray: bool = False            # menu-bar / tray icon (tray.py), if its package is installed
+    strip_with_tray: bool = False # keep the strip as well when the tray icon is running
     commands_file: Path = Path(".buddy-commands.jsonl")
     claude: dict = field(default_factory=dict)   # raw [claude] section, see claude_writer.py
     mode: str = "work"                           # "work", or "weekend" for the [weekend] profile
@@ -99,6 +100,11 @@ class Config:
         if not w or DAY_ABBR[d.weekday()] not in w["weekdays"]:
             return src
         return replace(src, mode="weekend", base=src, **w)
+
+    def wants_strip(self, tray_running: bool) -> bool:
+        """Show the floating strip? It stands in for the tray icon when that
+        isn't running, and sits beside it only if strip_with_tray is set."""
+        return self.show_status and (not tray_running or self.strip_with_tray)
 
     @classmethod
     def load(cls, path: Path) -> "Config":
@@ -145,6 +151,7 @@ class Config:
             history_file=base / ".buddy-history.jsonl",
             show_status=bool(raw.get("status", {}).get("show", False)),
             tray=bool(raw.get("status", {}).get("tray", False)),
+            strip_with_tray=bool(raw.get("status", {}).get("strip_with_tray", False)),
             commands_file=base / ".buddy-commands.jsonl",
             claude=raw.get("claude", {}),
             weekend=weekend,

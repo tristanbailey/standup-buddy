@@ -166,6 +166,8 @@ show = true
 # Optional extra, outside the standard library: `pip install rumps` on macOS,
 # `pip install pystray pillow` elsewhere. Without it, the strip is used.
 tray = true
+# Keep the floating strip too while the menu-bar icon is running.
+strip_with_tray = true
 
 [files]
 journal_dir = "journal"   # one markdown file per ISO week, e.g. journal/2026-W49.md

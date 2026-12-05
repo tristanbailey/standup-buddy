@@ -26,6 +26,14 @@ class TrayTest(unittest.TestCase):
         self.assertEqual(buddy.take_commands(f, datetime.now()), ["pause60", "ask_now"])
         self.assertEqual(buddy.take_commands(f, datetime.now()), [])   # cleared
 
+    def test_strip_beside_tray_is_optional(self):
+        cfg = buddy.Config.load(ROOT / "config.toml")
+        on = buddy.replace(cfg, show_status=True, strip_with_tray=False)
+        self.assertTrue(on.wants_strip(tray_running=False))    # stands in for the icon
+        self.assertFalse(on.wants_strip(tray_running=True))    # icon replaces it
+        self.assertTrue(buddy.replace(on, strip_with_tray=True).wants_strip(tray_running=True))
+        self.assertFalse(buddy.replace(cfg, show_status=False, strip_with_tray=True).wants_strip(False))
+
     def test_status_text(self):
         state = self.dir / "state.json"
         self.assertEqual(tray.status(state, "Sam"), ("Sam", "Sam · No check-ins today"))
