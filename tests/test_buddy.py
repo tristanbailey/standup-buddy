@@ -87,6 +87,9 @@ class BuddyTest(unittest.TestCase):
         # Unknown app (None) changes nothing.
         sig.update(m(23), None, {})
         self.assertEqual(sig.app, "Code")
+        self.cfg.watch_repos = []
+        self.assertEqual(buddy.repo_heads(self.cfg), {})
+        self.cfg.watch_repos = [repo]                    # not a git repo: skipped, no error
         self.assertEqual(buddy.repo_heads(self.cfg), {})
 
     def test_week_summary(self):
