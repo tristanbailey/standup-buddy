@@ -17,11 +17,17 @@ snooze_minutes = 10
 park_minutes = 120        # default "park it" time for a nagging thought
 # A prompt missed by more than this (laptop asleep, etc.) is dropped, not fired late.
 stale_after_minutes = 30
+# Windows marked on_break = true wait for a natural break before asking:
+# no keyboard or mouse input for break_idle_seconds. If no break comes within
+# break_wait_minutes, Sam asks anyway. (Kept below stale_after_minutes.)
+break_idle_seconds = 45
+break_wait_minutes = 15
 
 # Each window fires `count` prompts at random times between start and end.
 # `kind` picks the question style: start, checkin, later, progress, wrapup, review,
 # mind (what's taking up space in your head?).
 # Use a narrow window (e.g. 09:00-09:20) for "around a definite time".
+# on_break = true waits for a pause in your typing (see break_idle_seconds).
 
 [[window]]
 kind = "start"
@@ -34,36 +40,42 @@ kind = "checkin"
 start = "09:45"
 end = "11:00"
 count = 1
+on_break = true
 
 [[window]]
 kind = "mind"
 start = "10:30"
 end = "12:00"
 count = 1
+on_break = true
 
 [[window]]
 kind = "later"
 start = "11:30"
 end = "12:30"
 count = 1
+on_break = true
 
 [[window]]
 kind = "checkin"
 start = "13:30"
 end = "15:00"
 count = 1
+on_break = true
 
 [[window]]
 kind = "mind"
 start = "14:00"
 end = "15:30"
 count = 1
+on_break = true
 
 [[window]]
 kind = "progress"
 start = "14:30"
 end = "16:00"
 count = 1
+on_break = true
 
 [[window]]
 kind = "wrapup"

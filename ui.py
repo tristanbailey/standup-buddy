@@ -13,7 +13,8 @@ from datetime import datetime, timedelta
 import prompts
 from buddy import (KIND_LABEL, Config, Doubts, State, append_entry, build_context,
                    default_park_time, parse_clock, plain_text, process_answer,
-                   rename_task, snippet)
+                   ready_to_ask, rename_task, snippet)
+from idle import idle_seconds
 
 FONT = "TkDefaultFont"
 
@@ -410,6 +411,10 @@ class App:
         if now - datetime.fromisoformat(item["at"]) > timedelta(minutes=self.cfg.stale_after):
             item["status"] = "missed"
             self.state.set_last("missed")
+            return
+        if not ready_to_ask(self.cfg, item, now, idle_seconds() if item.get("on_break") else None):
+            if len(due) > 1:
+                self.state.save()  # keep the older ones marked missed
             return
         item["status"] = "asking"
         self.state.save()

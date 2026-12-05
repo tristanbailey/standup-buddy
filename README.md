@@ -18,6 +18,7 @@ No dependencies: Python 3.11+ with tkinter.
 | Piece | What it does |
 |---|---|
 | **Windows** (`config.toml`) | Each `[[window]]` has a kind, a start/end time and a count. Every morning the app picks random times inside each window, at least `min_gap_minutes` apart. A narrow window (09:00–09:20) gives "around a set time". A wide one gives "sometime this morning". |
+| **Natural breaks** | A window with `on_break = true` doesn't interrupt you mid-flow. When its time comes, Sam waits until you've stopped typing and moving the mouse for `break_idle_seconds` (45 s), up to `break_wait_minutes` (15), then asks anyway. Set on the mid-day check-ins; the kick-off, wrap-up and review stay on the clock. Idle time is read from `ioreg` on macOS, `GetLastInputInfo` on Windows, and `xprintidle` or GNOME's idle monitor on Linux; if none is available, prompts fire on time. |
 | **Kinds** | `start` (plan, when, first step) · `checkin` (what now) · `later` (what's next, and when) · `progress` (is it done?) · `wrapup` (N minutes left, what's left?) · `review` (what you achieved, what worked, reality check) · `mind` (what's in your head?) |
 | **Prompts** (`prompts.py`) | Each prompt is an optional opener, a question, and an optional line about who needs your part. Templates use `[a\|b\|c]` choices, so each kind has hundreds of phrasings. The last 15 questions used aren't asked again. |
 | **Memory** | Sam refers back to what you said earlier today, open tasks, and the day's worries. |
@@ -113,6 +114,7 @@ Exec=python3 /home/YOU/standup-buddy/buddy.py
 | Park it | Worry postponement: small effects on worry duration and frequency across 7 RCTs ([Dippel et al. 2024](https://pmc.ncbi.nlm.nih.gov/articles/PMC11303915/); [McGowan & Behar 2013](https://eld.bl.uk/catalog/100170937688_0x000001)) |
 | Count it, note it | Self-monitoring (above); naming a thought lowers its pull ([defusion](https://pubmed.ncbi.nlm.nih.gov/19716550/), [affect labelling](https://pubmed.ncbi.nlm.nih.gov/21534661/)) |
 | Rate it, then check what happened | Worry outcome logging and reality testing (CBT practice) |
+| Wait for a pause in input before asking (`on_break`) | Interruptions at task breakpoints cost less in resumption time and annoyance (Iqbal & Bailey; Iqbal & Horvitz, CHI 2007) |
 | Varied wording | Identical reminders habituate; diversified ones annoy less ([NSF paper](https://par.nsf.gov/servlets/purl/10176924)) |
 
 Most of these effects are small to moderate, and several come from lab studies. Treat the app as an experiment on yourself: if a kind of prompt doesn't help, change its window or remove it.
@@ -124,7 +126,10 @@ Most of these effects are small to moderate, and several come from lab studies. 
 
 ## Ideas for later
 
+The task list lives in [docs/PRD.md](docs/PRD.md), and finished tasks are written up in [docs/progress.md](docs/progress.md).
+
 - Optional LLM mode: Claude writes each question from your week's journal, with the templates as an offline fallback.
 - A Friday weekly review that reads the week's file and `doubts.md` back to you.
+- Smarter break detection: app switches or the end of a meeting, not just a pause in input.
 - Track skip and snooze rates, and send fewer prompts when they rise.
 - A tray icon showing the next check-in time.

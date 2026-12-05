@@ -1,0 +1,98 @@
+# Standup Buddy: product requirements
+
+Last updated: 2026-12-05
+
+## Problem
+
+Working alone, or without a team that checks in, makes it easy to drift. Plans
+stay vague, unfinished work leaks into everything else, and worries go round and
+round without being dealt with. A real standup helps, but it only happens once a
+day and needs other people.
+
+## Goal
+
+A faux colleague, "Sam", who checks in a few times a day at unpredictable
+moments. Sam asks short, supportive questions that turn vague intentions into
+concrete plans, notice progress, and take the sting out of nagging thoughts. Sam
+leaves a written record you can look back on.
+
+### Success looks like
+
+- You answer most prompts rather than skipping or snoozing them.
+- Plans in the journal more often say *when* and *what first*.
+- The weekly journal is useful to read back on Friday.
+- Nagging thoughts get parked, counted or reality-checked instead of carried around all day.
+
+### Not goals
+
+- Team features, syncing or a server. It runs locally for one person.
+- Time tracking or productivity scoring.
+- Anything that needs packages beyond the Python standard library and tkinter.
+
+## Users
+
+One person working at a computer who wants gentle structure through the day:
+freelancers, remote workers, people with ADHD-style focus patterns, anyone
+without a regular standup.
+
+## Principles
+
+Each one comes from the evidence in [standup-buddy-research.md](standup-buddy-research.md).
+
+1. **Ask "when" and "what first".** If-then plans are the strongest finding.
+2. **Write it down, to someone.** Monitoring works better when recorded or reported.
+3. **Supportive, never controlling.** No "you should"; obligation words are stripped.
+4. **No guilt after a miss.** The next prompt welcomes you back.
+5. **Vary the wording, keep prompts few.** Repeated reminders stop working.
+6. **Don't interrupt mid-flow when it can wait.** Ask at natural breaks.
+7. **Treat it as an experiment.** Effects are small to moderate; make everything easy to change.
+
+## Requirements
+
+### Scheduling
+
+- R1. Prompts fire at random times inside configured windows, at least `min_gap_minutes` apart.
+- R2. Missed prompts (laptop asleep) fire only if recent; older ones are dropped.
+- R3. Snooze, skip, pause for a time, and "done for today" are always available.
+- R4. Windows marked `on_break` wait for a pause in input, up to a limit.
+
+### Questions
+
+- R5. Seven kinds: start, checkin, later, progress, wrapup, review, mind.
+- R6. Templates with choices and placeholders; templates that can't be filled are skipped; recent questions aren't repeated.
+- R7. At most one round of follow-ups: "when?" for timeless plans, "what got in the way?" for "not yet".
+- R8. Sam refers back to earlier answers, open tasks and today's worries.
+
+### Records
+
+- R9. One markdown journal file per ISO week, one heading per day, one entry per prompt.
+- R10. `tasks.md` checklist: add with `+`, tick by answering "done", reword avoid-style tasks positively.
+- R11. `doubts.md`: each thought is parked, counted, rated or noted, with an optional positive version.
+
+### Platform
+
+- R12. Python 3.11+ standard library and tkinter only; works on macOS, Windows and Linux.
+- R13. Every feature that can't work on a platform falls back to the plain behaviour.
+
+## Tasks
+
+Add a task by giving it the next ID and a one-line description. Keep it
+unticked until it's done, and when it's finished, tick it and add an entry for
+it in [progress.md](progress.md).
+
+Format: `- [ ] T-NN: what it is (requirement IDs)`
+
+### Done
+
+- [x] T-01: Random-time check-in popups with a weekly markdown journal (R1–R3, R5, R9)
+- [x] T-02: On-my-mind tracking, follow-up questions and positive task wording (R7, R8, R10, R11)
+- [x] T-03: Research summary and design notes in `docs/`
+- [x] T-04: Time mid-day prompts to natural breaks in keyboard and mouse input (R4, R13)
+
+### To do
+
+- [ ] T-05: Optional LLM mode: Claude writes each question from the week's journal, with templates as the offline fallback (R6, R13)
+- [ ] T-06: Friday weekly review that reads the week's journal and `doubts.md` back to you (R9, R11)
+- [ ] T-07: Track skip and snooze rates, and send fewer prompts when they rise (R3)
+- [ ] T-08: Better break detection: app switches, a meeting ending, a git commit (R4)
+- [ ] T-09: Tray icon showing the next check-in time (R3)

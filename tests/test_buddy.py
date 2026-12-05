@@ -1,5 +1,5 @@
 import random, shutil, sys, tempfile, unittest
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -28,6 +28,29 @@ class BuddyTest(unittest.TestCase):
             self.assertEqual(s[0]["kind"], "start")
             self.assertEqual(s[-1]["kind"], "review")
         self.assertEqual(buddy.build_schedule(self.cfg, datetime(2026, 12, 5).date(), random.Random()), [])
+
+    def test_on_break_windows_flagged_in_schedule(self):
+        s = buddy.build_schedule(self.cfg, datetime(2026, 12, 4).date(), random.Random(3))
+        flags = {x["kind"]: x["on_break"] for x in s}
+        self.assertFalse(flags["start"])
+        self.assertFalse(flags["review"])
+        self.assertTrue(flags["checkin"])
+        self.assertLess(self.cfg.break_wait, self.cfg.stale_after)
+
+    def test_ready_to_ask_waits_for_a_break(self):
+        at = datetime(2026, 12, 4, 10, 0)
+        item = {"at": at.isoformat(timespec="minutes"), "on_break": True}
+        ready = lambda mins, idle: buddy.ready_to_ask(self.cfg, item, at + timedelta(minutes=mins), idle)
+        self.assertFalse(ready(1, 2.0))                           # typing: wait
+        self.assertTrue(ready(1, self.cfg.break_idle))            # paused: ask
+        self.assertTrue(ready(1, None))                           # can't tell: ask
+        self.assertTrue(ready(self.cfg.break_wait, 2.0))          # waited long enough
+        self.assertTrue(buddy.ready_to_ask(self.cfg, {"at": item["at"]}, at, 2.0))  # not on_break
+
+    def test_idle_seconds_never_raises(self):
+        import idle
+        v = idle.idle_seconds()
+        self.assertTrue(v is None or v >= 0)
 
     def test_journal_round_trip_and_memory(self):
         t = datetime(2026, 12, 4, 9, 10)

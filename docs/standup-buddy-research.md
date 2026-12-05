@@ -23,6 +23,7 @@ Context for continuing work on Standup Buddy. It's a desktop app (Python + tkint
   - **Rate:** how likely (0–10), how bad (0–10), and what you'd do if it happened. The end-of-day review asks what actually happened, and `doubts.md` keeps a "N of M came true" score.
   - **Note:** just write it down.
   - Any treatment can include an optional positive version: "what will you do instead?"
+- **Natural breaks:** windows marked `on_break` wait for a pause in keyboard and mouse input (45 s by default, up to 15 minutes) before asking. Kick-off, wrap-up and review stay on the clock.
 - **No guilt after a miss:** after a skipped or missed check-in, the next prompt opens with "No worries about earlier…".
 
 ## Research findings, strongest first
@@ -44,7 +45,7 @@ Context for continuing work on Standup Buddy. It's a desktop app (Python + tkint
 | Naming or labelling a thought reduces its pull | Cognitive defusion (Masuda 2010); affect labelling (Lieberman) | Note it, count it |
 | Rating a worry and then checking the outcome | CBT worry-outcome logging and reality testing | Rate it, then the end-of-day check |
 | Identical reminders stop working; varied wording annoys less | NSF habituation paper; CSCW 2017; a charity study where a second reminder raised unsubscribes 76% | Varied templates, few prompts |
-| Interruptions cost less at natural breaks | Iqbal & Bailey; Iqbal & Horvitz, CHI 2007 | Idea: time prompts to breaks |
+| Interruptions cost less at natural breaks | Iqbal & Bailey; Iqbal & Horvitz, CHI 2007 | Mid-day prompts wait for a pause in input |
 
 ### Weak or unproven
 
@@ -63,7 +64,7 @@ Context for continuing work on Standup Buddy. It's a desktop app (Python + tkint
 - Optional LLM mode: Claude writes each question from the week's journal, with the templates as an offline fallback.
 - A Friday weekly review that reads the week's journal and `doubts.md` back.
 - Track skip and snooze rates, and send fewer prompts when they rise.
-- Fire prompts at natural task breaks, for example after a period without keyboard input.
+- Better break detection than an input pause: app switches, a meeting ending, a git commit.
 - A tray icon showing the next check-in time.
 
 ## Key sources

@@ -51,6 +51,7 @@ class Window:
     start: time
     end: time
     count: int = 1
+    on_break: bool = False   # wait for a pause in typing/mouse before asking
 
 
 @dataclass
@@ -66,6 +67,8 @@ class Config:
     snooze: int
     stale_after: int
     park_minutes: int
+    break_idle: int
+    break_wait: int
     windows: list[Window]
     journal_dir: Path
     tasks_file: Path
@@ -81,7 +84,9 @@ class Config:
         for w in raw.get("window", []):
             if w["kind"] not in KINDS:
                 sys.exit(f"config: unknown window kind {w['kind']!r} (use one of {', '.join(KINDS)})")
-            windows.append(Window(w["kind"], hhmm(w["start"]), hhmm(w["end"]), int(w.get("count", 1))))
+            windows.append(Window(w["kind"], hhmm(w["start"]), hhmm(w["end"]), int(w.get("count", 1)),
+                                  bool(w.get("on_break", False))))
+        stale_after = int(day.get("stale_after_minutes", 30))
         return cls(
             name=you.get("name", ""),
             boss=col.get("name", "Sam"),
@@ -92,8 +97,11 @@ class Config:
             day_end=hhmm(day.get("end", "17:30")),
             min_gap=int(day.get("min_gap_minutes", 25)),
             snooze=int(day.get("snooze_minutes", 10)),
-            stale_after=int(day.get("stale_after_minutes", 30)),
+            stale_after=stale_after,
             park_minutes=int(day.get("park_minutes", 120)),
+            break_idle=int(day.get("break_idle_seconds", 45)),
+            # Keep the wait under stale_after, or a waiting prompt would be dropped.
+            break_wait=max(0, min(int(day.get("break_wait_minutes", 15)), stale_after - 1)),
             windows=windows,
             journal_dir=base / files.get("journal_dir", "journal"),
             tasks_file=base / files.get("tasks_file", "tasks.md"),
@@ -110,7 +118,7 @@ def build_schedule(cfg: Config, day: date, rng: random.Random) -> list[dict]:
     """Random times inside each window, at least min_gap apart."""
     if DAY_ABBR[day.weekday()] not in cfg.weekdays:
         return []
-    chosen: list[tuple[datetime, str]] = []
+    chosen: list[tuple[datetime, Window]] = []
     gap = timedelta(minutes=cfg.min_gap)
     for w in sorted(cfg.windows, key=lambda w: w.start):
         lo = datetime.combine(day, w.start)
@@ -119,10 +127,23 @@ def build_schedule(cfg: Config, day: date, rng: random.Random) -> list[dict]:
             for _attempt in range(200):
                 t = lo + timedelta(minutes=rng.randint(0, max(span, 0)))
                 if all(abs(t - c) >= gap for c, _ in chosen):
-                    chosen.append((t, w.kind))
+                    chosen.append((t, w))
                     break
-    chosen.sort()
-    return [{"at": t.isoformat(timespec="minutes"), "kind": k, "status": "pending"} for t, k in chosen]
+    chosen.sort(key=lambda c: c[0])
+    return [{"at": t.isoformat(timespec="minutes"), "kind": w.kind, "status": "pending",
+             "on_break": w.on_break} for t, w in chosen]
+
+
+def ready_to_ask(cfg: Config, item: dict, now: datetime, idle: float | None) -> bool:
+    """Should a due prompt pop up now? Prompts from an `on_break` window wait
+    for a natural break: no keyboard or mouse input for break_idle seconds.
+    They give up waiting after break_wait minutes, and fire at once when idle
+    time can't be read on this machine."""
+    if not item.get("on_break") or idle is None:
+        return True
+    if idle >= cfg.break_idle:
+        return True
+    return now - datetime.fromisoformat(item["at"]) >= timedelta(minutes=cfg.break_wait)
 
 
 def default_park_time(cfg: Config, now: datetime) -> datetime:
@@ -477,7 +498,8 @@ def main(argv: list[str] | None = None) -> None:
         if not sched:
             print("No check-ins today (not a working day in config).")
         for s in sched:
-            print(f"{s['at'][11:]}  {KIND_LABEL[s['kind']]:<13} {s['status']}")
+            note = "  (at a break)" if s.get("on_break") and s["status"] == "pending" else ""
+            print(f"{s['at'][11:]}  {KIND_LABEL[s['kind']]:<13} {s['status']}{note}")
         for d in doubts.open():
             if d["mode"] == "park" and not d["park_fired"] and d["park_until"]:
                 print(f"{d['park_until'][11:]}  parked        {snippet(d['text'], 40)}")
