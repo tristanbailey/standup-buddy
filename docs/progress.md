@@ -25,6 +25,42 @@ differently next time.
 
 ---
 
+## T-09: Show the next check-in on screen (2026-12-05)
+
+**What changed:**
+- New `StatusStrip` in `ui.py`: a borderless, always-on-top, slightly see-through strip in the top-right corner. It shows `next_checkin()` from `buddy.py` ("Sam · Next: progress ~14:36 · at a break", "Paused until 15:00", "No more check-ins today") and refreshes each tick.
+- Clicking it opens a menu: ask me now, on my mind, pause 1 hour / resume, done for today, hide until tomorrow.
+- New `cancel_rest_of_day()`, shared with the popup's "Done for today".
+- New config section `[status] show = true`.
+
+**How I approached it:**
+- First a feasibility check against R12 (standard library only). tkinter has no system-tray or macOS menu-bar API. The options are PyObjC/`rumps` (macOS) or `pystray`. Both are pip packages, and `rumps` also wants to own the main thread's run loop, which Tk already owns. So a literal tray icon would break R12 and risk the event loop.
+- I built the closest thing that keeps R12, and recorded the real icon as **T-13**, because adding a dependency is Tristan's call, not one to make inside an autonomous loop.
+
+**Decisions:**
+- **A strip, not a window.** `overrideredirect` (no title bar), topmost, 88% opacity, top-right just under the menu bar where a tray icon would be. It stays out of the way, but you can glance at it.
+- **The menu does what you'd reach a tray icon for.**
+  - "Ask me now" moves the next pending prompt to now and clears its `on_break`, since you asked for it.
+  - Pause and done-for-today reuse the existing state fields.
+  - "Hide until tomorrow" for when it's in the way.
+- **The text logic is pure** (`next_checkin` in `buddy.py`) and tested. `StatusStrip` only displays it.
+- **On by default in this config,** because the task asked for the time to be visible. `show = false` turns it off. The code default (no `[status]` section) is off.
+
+**Checked:**
+- 26 tests pass. The new `test_next_checkin_line` covers the next prompt by time, due now, paused today vs for the day, an expired pause, asking now, the break marker, the rest cancelled, and nothing scheduled.
+- The launch agent restarted with the strip and logged no errors.
+- *Not verified by me:* how it looks and behaves on screen (position under the menu bar, the click menu, behaviour on a second monitor). I can't see the screen from here.
+
+**Reflection:**
+- This is the one task in the loop I couldn't complete as written. Saying so, and splitting out T-13, is better than quietly calling a floating label a "tray icon".
+- Pulling `cancel_rest_of_day` out of the popup code, now that two places need it, was a small win.
+
+**Follow-ups:**
+- T-13: decide whether an optional `rumps`/`pystray` extra is acceptable.
+- Possibly let the strip be dragged to another corner and remember the position.
+
+---
+
 ## T-08: Better break detection (2026-12-05)
 
 **What changed:**

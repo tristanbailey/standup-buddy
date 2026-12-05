@@ -92,6 +92,24 @@ class BuddyTest(unittest.TestCase):
         self.cfg.watch_repos = [repo]                    # not a git repo: skipped, no error
         self.assertEqual(buddy.repo_heads(self.cfg), {})
 
+    def test_next_checkin_line(self):
+        now = datetime(2026, 12, 3, 13, 0)
+        sched = [{"at": "2026-12-03T09:05", "kind": "start", "status": "answered"},
+                 {"at": "2026-12-03T14:36", "kind": "progress", "status": "pending", "on_break": True},
+                 {"at": "2026-12-03T13:40", "kind": "checkin", "status": "pending"}]
+        self.assertEqual(buddy.next_checkin(sched, now), "Next: check-in ~13:40")
+        self.assertEqual(buddy.next_checkin(sched, datetime(2026, 12, 3, 14, 0)), "Next: check-in due now")
+        self.assertEqual(buddy.next_checkin(sched, now, "2026-12-03T15:00"), "Paused until 15:00")
+        self.assertEqual(buddy.next_checkin(sched, now, "2026-12-04T00:00"), "Paused for today")
+        self.assertEqual(buddy.next_checkin(sched, now, "2026-12-03T12:00"), "Next: check-in ~13:40")
+        sched[2]["status"] = "asking"
+        self.assertEqual(buddy.next_checkin(sched, now), "Asking now")
+        sched[2]["status"] = "answered"
+        self.assertEqual(buddy.next_checkin(sched, now), "Next: progress ~14:36 \u00b7 at a break")
+        buddy.cancel_rest_of_day(sched)
+        self.assertEqual(buddy.next_checkin(sched, now), "No more check-ins today")
+        self.assertEqual(buddy.next_checkin([], now), "No check-ins today")
+
     def test_week_summary(self):
         d = Doubts(self.cfg.doubts_file)
         mon, wed, fri = datetime(2026, 11, 30, 9), datetime(2026, 12, 2, 9), datetime(2026, 12, 4, 17)

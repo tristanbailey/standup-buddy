@@ -82,6 +82,7 @@ class Config:
     doubts_file: Path
     state_file: Path
     history_file: Path = Path(".buddy-history.jsonl")
+    show_status: bool = False     # the small "next check-in" strip (ui.StatusStrip)
     claude: dict = field(default_factory=dict)   # raw [claude] section, see claude_writer.py
     mode: str = "work"                           # "work", or "weekend" for the [weekend] profile
     weekend: dict | None = None                  # weekend overrides, applied by for_day()
@@ -140,6 +141,7 @@ class Config:
             doubts_file=base / files.get("doubts_file", "doubts.md"),
             state_file=base / ".buddy-state.json",
             history_file=base / ".buddy-history.jsonl",
+            show_status=bool(raw.get("status", {}).get("show", False)),
             claude=raw.get("claude", {}),
             weekend=weekend,
         )
@@ -265,6 +267,29 @@ def ready_to_ask(cfg: Config, item: dict, now: datetime, idle: float | None,
     if idle >= cfg.break_idle or (signals and signals.recent_break(now)):
         return True
     return waited >= timedelta(minutes=cfg.break_wait)
+
+
+def next_checkin(schedule: list[dict], now: datetime, paused_until: str | None = None) -> str:
+    """One line for the status strip: what's next and when."""
+    if paused_until and now < datetime.fromisoformat(paused_until):
+        until = datetime.fromisoformat(paused_until)
+        return f"Paused until {until:%H:%M}" if until.date() == now.date() else "Paused for today"
+    if any(s["status"] == "asking" for s in schedule):
+        return "Asking now"
+    pending = [s for s in schedule if s["status"] == "pending"]
+    if not pending:
+        return "No more check-ins today" if schedule else "No check-ins today"
+    nxt = min(pending, key=lambda s: s["at"])
+    at = datetime.fromisoformat(nxt["at"])
+    when = "due now" if at <= now else f"~{at:%H:%M}"
+    extra = " \u00b7 at a break" if nxt.get("on_break") else ""
+    return f"Next: {KIND_LABEL[nxt['kind']]} {when}{extra}"
+
+
+def cancel_rest_of_day(schedule: list[dict]) -> None:
+    for s in schedule:
+        if s["status"] == "pending":
+            s["status"] = "cancelled"
 
 
 def default_park_time(cfg: Config, now: datetime) -> datetime:

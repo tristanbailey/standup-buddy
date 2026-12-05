@@ -27,7 +27,7 @@ break_wait_minutes = 15
 # And a sign it's *not* a good moment: while one of meeting_apps is in front,
 # no prompt pops up (until it would go stale). Leaving a meeting counts as a break.
 switch_after_minutes = 10
-watch_repos = ["~/code/standup-buddy"]
+watch_repos = ["~/code/standup-buddy", "~/code/personal-oee"]
 # meeting_apps = ["zoom.us", "microsoft teams", "webex", "facetime", "google meet"]
 # Easing off: if lately you've skipped, missed or snoozed a lot (more than
 # ease_off_at of prompts over the last 7 days), Sam leaves out a third to a half
@@ -156,6 +156,12 @@ start = "18:00"
 end = "19:00"
 count = 1
 days = ["Sun"]
+
+# A small strip in the top-right corner showing the next check-in
+# ("Sam · Next: progress ~14:36 · at a break"). Click it for: ask me now,
+# on my mind, pause 1 hour, done for today, hide until tomorrow.
+[status]
+show = true
 
 [files]
 journal_dir = "journal"   # one markdown file per ISO week, e.g. journal/2026-W49.md

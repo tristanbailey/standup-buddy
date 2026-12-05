@@ -15,7 +15,7 @@ from buddy import (KIND_LABEL, week_summary, Config, Doubts, State, append_entry
                    add_tasks, default_park_time, log_event, parse_clock, plain_text, process_answer,
                    ready_to_ask, rename_task, snippet)
 from claude_writer import ClaudeSettings, ClaudeWriter
-from buddy import BreakSignals, repo_heads
+from buddy import BreakSignals, cancel_rest_of_day, next_checkin, repo_heads
 from idle import frontmost_app, idle_seconds
 
 FONT = "TkDefaultFont"
@@ -214,6 +214,7 @@ class App:
         self.busy = False
         self.writer = ClaudeWriter(cfg, state, ClaudeSettings.from_raw(cfg.claude), doubts)
         self.signals = BreakSignals(cfg)
+        self.strip: StatusStrip | None = None
 
     @property
     def cfg(self) -> Config:
@@ -453,6 +454,8 @@ class App:
 
     # -- background loop --------------------------------------------------------
     def run(self) -> None:
+        if self.base_cfg.show_status:
+            self.strip = StatusStrip(self)
         self.tick()
         self.root.mainloop()
 
@@ -460,7 +463,32 @@ class App:
         try:
             self._tick()
         finally:
+            if self.strip:
+                self.strip.refresh()
             self.root.after(20_000, self.tick)
+
+    # -- actions from the status strip's menu -----------------------------------
+    def ask_next_now(self) -> None:
+        now = datetime.now()
+        pending = [s for s in self.state.today(now) if s["status"] == "pending"]
+        if pending and not self.busy:
+            nxt = min(pending, key=lambda s: s["at"])
+            nxt["at"] = now.isoformat(timespec="minutes")
+            nxt["on_break"] = False          # asked for: don't wait for a break
+            self.state.save()
+            self._tick()
+
+    def pause_for(self, minutes: int | None) -> None:
+        now = datetime.now()
+        if minutes is None:
+            self.state.data.pop("paused_until", None)
+        else:
+            self.state.data["paused_until"] = (now + timedelta(minutes=minutes)).isoformat(timespec="minutes")
+        self.state.save()
+
+    def done_for_today(self) -> None:
+        cancel_rest_of_day(self.state.today(datetime.now()))
+        self.state.save()
 
     def _tick(self) -> None:
         if self.busy:
@@ -503,9 +531,7 @@ class App:
                 item["at"] = (datetime.now() + timedelta(minutes=self.cfg.snooze)).isoformat(timespec="minutes")
             elif status == "out":
                 item["status"] = "answered"
-                for s in schedule:
-                    if s["status"] == "pending":
-                        s["status"] = "cancelled"
+                cancel_rest_of_day(schedule)
             else:
                 item["status"] = status
             if status != "snoozed":
@@ -513,3 +539,63 @@ class App:
             self.state.save()
 
         self.ask(item["kind"], closed, self.writer.take(schedule, item), scheduled=True)
+
+
+class StatusStrip:
+    """A small always-on-top strip in the top-right corner: the next
+    check-in, and a menu on click. (A real menu-bar/tray icon needs a
+    package outside the standard library; see T-13 in docs/PRD.md.)"""
+
+    def __init__(self, app: App):
+        self.app = app
+        self.win = tk.Toplevel(app.root)
+        self.win.overrideredirect(True)
+        self.win.attributes("-topmost", True)
+        try:
+            self.win.attributes("-alpha", 0.88)
+        except tk.TclError:
+            pass
+        self.label = tk.Label(self.win, text="", font=(FONT, 11), bg="#222", fg="#eee", padx=10, pady=3,
+                              cursor="hand2")
+        self.label.pack()
+        self.label.bind("<Button-1>", self.menu)
+        self.label.bind("<Button-2>", self.menu)
+        self.label.bind("<Button-3>", self.menu)
+        self.hidden_on: str | None = None
+        self.refresh()
+
+    def refresh(self) -> None:
+        now = datetime.now()
+        if self.hidden_on == now.date().isoformat():
+            return
+        if self.hidden_on:
+            self.hidden_on = None
+            self.win.deiconify()
+        text = f"{self.app.cfg.boss} \u00b7 " + next_checkin(self.app.state.today(now), now,
+                                                              self.app.state.data.get("paused_until"))
+        self.label.config(text=text)
+        self.win.update_idletasks()
+        x = self.win.winfo_screenwidth() - self.win.winfo_reqwidth() - 12
+        self.win.geometry(f"+{max(x, 0)}+32")
+
+    def menu(self, event) -> None:
+        a = self.app
+        m = tk.Menu(self.win, tearoff=0)
+        m.add_command(label="Ask me now", command=lambda: self._do(a.ask_next_now))
+        m.add_command(label="On my mind\u2026", command=lambda: None if a.busy else a.mind())
+        m.add_separator()
+        m.add_command(label="Pause 1 hour", command=lambda: self._do(lambda: a.pause_for(60)))
+        if a.state.paused(datetime.now()):
+            m.add_command(label="Resume", command=lambda: self._do(lambda: a.pause_for(None)))
+        m.add_command(label="Done for today", command=lambda: self._do(a.done_for_today))
+        m.add_separator()
+        m.add_command(label="Hide until tomorrow", command=self.hide)
+        m.tk_popup(event.x_root, event.y_root)
+
+    def _do(self, fn) -> None:
+        fn()
+        self.refresh()
+
+    def hide(self) -> None:
+        self.hidden_on = datetime.now().date().isoformat()
+        self.win.withdraw()
