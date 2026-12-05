@@ -11,7 +11,7 @@ import tkinter as tk
 from datetime import datetime, timedelta
 
 import prompts
-from buddy import (KIND_LABEL, Config, Doubts, State, append_entry, build_context,
+from buddy import (KIND_LABEL, week_summary, Config, Doubts, State, append_entry, build_context,
                    default_park_time, log_event, parse_clock, plain_text, process_answer,
                    ready_to_ask, rename_task, snippet)
 from claude_writer import ClaudeSettings, ClaudeWriter
@@ -70,10 +70,13 @@ class Card:
     def question(self, message: str, buttons: list[tuple[str, object]], *,
                  left: list[tuple[str, object]] = (), prefill: str = "",
                  hint: str = "Ctrl/⌘+Enter to send  ·  + new task  ·  ? something on your mind",
-                 on_escape=None) -> None:
+                 on_escape=None, summary: str = "") -> None:
         self.clear()
         tk.Label(self.body, text=f"{self.app.cfg.boss}  ·  {datetime.now():%H:%M}",
                  font=(FONT, 10, "bold"), fg="#666", anchor="w").pack(fill="x")
+        if summary:  # e.g. the week read back, above the question
+            tk.Label(self.body, text=summary, wraplength=600, justify="left", anchor="w",
+                     font=(FONT, 11), bg="#f3f3f3", padx=8, pady=6).pack(fill="x", pady=(4, 2))
         tk.Label(self.body, text=message, wraplength=600, justify="left", anchor="w",
                  font=(FONT, 13)).pack(fill="x", pady=(2, 10))
         self.box = tk.Text(self.body, width=62, height=6, wrap="word", font=(FONT, 12),
@@ -243,6 +246,7 @@ class App:
         else:
             message, template = prompts.compose(kind, ctx, rng, self.state.data["recent"])
         card = Card(self, f"{self.cfg.boss} · {KIND_LABEL[kind]}")
+        summary = week_summary(self.cfg, self.doubts, now.date()) if kind == "weekly" else ""
         pairs: list[tuple[str, str]] = []
         queue: list[tuple[str, str]] = []
         draft = {"text": ""}
@@ -274,7 +278,7 @@ class App:
         def main_stage() -> None:
             card.question(message, [("Send", send), (f"Snooze {self.cfg.snooze}m", snooze), ("Skip", skip)],
                           left=[("On my mind…", mind_button), ("Done for today", out_today)],
-                          prefill=draft["text"], on_escape=snooze)
+                          prefill=draft["text"], on_escape=snooze, summary=summary)
 
         def send() -> None:
             answer = card.text()

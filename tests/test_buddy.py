@@ -26,7 +26,10 @@ class BuddyTest(unittest.TestCase):
             for a, b in zip(times, times[1:]):
                 self.assertGreaterEqual((b - a).total_seconds(), self.cfg.min_gap * 60)
             self.assertEqual(s[0]["kind"], "start")
-            self.assertEqual(s[-1]["kind"], "review")
+            self.assertEqual(s[-1]["kind"], "weekly")          # Friday: the week review
+        thu = buddy.build_schedule(self.cfg, datetime(2026, 12, 3).date(), random.Random(1))
+        self.assertEqual(thu[-1]["kind"], "review")
+        self.assertNotIn("weekly", [x["kind"] for x in thu])
 
     def test_history_friction_and_easing_off(self):
         mon = datetime(2026, 12, 7)
@@ -54,6 +57,31 @@ class BuddyTest(unittest.TestCase):
         report = buddy.stats(self.cfg, datetime(2026, 12, 4).date())
         self.assertIn("by template", report)
         self.assertIn("40%", report)
+
+    def test_week_summary(self):
+        d = Doubts(self.cfg.doubts_file)
+        mon, wed, fri = datetime(2026, 11, 30, 9), datetime(2026, 12, 2, 9), datetime(2026, 12, 4, 17)
+        buddy.append_entry(self.cfg, mon, "start", [("Plan?", "Ship the parser. Then email.")],
+                           ["Added tasks: \u201cCall Bob\u201d, \u201cBook dentist\u201d"])
+        buddy.append_entry(self.cfg, wed, "progress", [("Done?", "yes")], ["Ticked off: Draft proposal"])
+        buddy.append_entry(self.cfg, datetime(2026, 12, 5, 10), "start", [("Plan?", "Fix the bike")])  # Saturday
+        buddy.log_event(self.cfg, mon, "start", "answered")
+        buddy.log_event(self.cfg, wed, "checkin", "skipped")
+        x = d.add("The demo will flop", "rate", wed, likely=6)
+        d.settle(x["id"], "checked", "went fine", happened=False)
+        d.add("Old worry", "note", datetime(2026, 11, 20, 9))
+        text = buddy.week_summary(self.cfg, d, fri.date())
+        self.assertIn("1 of 2 check-ins answered", text)
+        self.assertIn("Mon: \u201cShip the parser\u201d", text)
+        self.assertIn("Ticked off (1): Draft proposal", text)
+        self.assertIn("2 tasks added", text)
+        self.assertIn("1 thought noted", text)
+        self.assertIn("0 of 1 rated worries came true", text)
+        self.assertNotIn("bike", text)
+        we = buddy.week_summary(self.cfg.for_day(datetime(2026, 12, 6).date()), None, datetime(2026, 12, 6).date())
+        self.assertIn("weekend", we)
+        self.assertIn("bike", we)
+        self.assertNotIn("parser", we)
 
     def test_weekend_profile(self):
         sat, mon = datetime(2026, 12, 5).date(), datetime(2026, 12, 7).date()
@@ -85,7 +113,7 @@ class BuddyTest(unittest.TestCase):
         self.assertEqual(buddy.build_schedule(off, sat, random.Random()), [])
 
     def test_on_break_windows_flagged_in_schedule(self):
-        s = buddy.build_schedule(self.cfg, datetime(2026, 12, 4).date(), random.Random(3))
+        s = buddy.build_schedule(self.cfg, datetime(2026, 12, 3).date(), random.Random(3))
         flags = {x["kind"]: x["on_break"] for x in s}
         self.assertFalse(flags["start"])
         self.assertFalse(flags["review"])

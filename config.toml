@@ -30,7 +30,8 @@ ease_off_at = 0.5
 
 # Each window fires `count` prompts at random times between start and end.
 # `kind` picks the question style: start, checkin, later, progress, wrapup, review,
-# mind (what's taking up space in your head?).
+# weekly (the week read back), mind (what's taking up space in your head?).
+# `days = ["Fri"]` limits a window to some days.
 # Use a narrow window (e.g. 09:00-09:20) for "around a definite time".
 # on_break = true waits for a pause in your typing (see break_idle_seconds).
 
@@ -93,6 +94,16 @@ kind = "review"
 start = "17:15"
 end = "17:35"
 count = 1
+days = ["Mon", "Tue", "Wed", "Thu"]
+
+# Friday's end-of-day prompt is the week review: the week is read back to you
+# (plans, tasks ticked off, check-ins, worries) before Sam asks about it.
+[[window]]
+kind = "weekly"
+start = "17:15"
+end = "17:35"
+count = 1
+days = ["Fri"]
 
 # Weekend: a separate, lighter set of prompts for personal things (errands,
 # jobs around the house, plans, rest), with its own hours, windows and task
@@ -130,6 +141,14 @@ kind = "review"
 start = "18:00"
 end = "19:00"
 count = 1
+days = ["Sat"]
+
+[[weekend.window]]
+kind = "weekly"
+start = "18:00"
+end = "19:00"
+count = 1
+days = ["Sun"]
 
 [files]
 journal_dir = "journal"   # one markdown file per ISO week, e.g. journal/2026-W49.md

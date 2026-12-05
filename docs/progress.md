@@ -25,6 +25,45 @@ differently next time.
 
 ---
 
+## T-06: Friday week review (2026-12-05)
+
+**What changed:**
+- New `weekly` kind with its own questions (work and weekend versions).
+- `week_summary()` in `buddy.py` reads back the week of the same mode: each day's plan, "Ticked off" and "Added task" notes from the journal, answered/total check-ins from the T-07 history, and the week's thoughts from `doubts.py` (noted, sorted or let go, rated worries that came true).
+- The popup shows the summary in a shaded block above the question (`Card.question(summary=…)`).
+- Windows can now be limited to some days (`days = ["Fri"]`). Friday's 17:15 slot is `weekly`; Mon–Thu keep `review`. At the weekend, Saturday has `review` and Sunday `weekly`.
+- New command: `buddy.py week`.
+
+**How I approached it:**
+- T-06 came after T-07 on purpose: the "N of M check-ins answered" line uses the history T-07 started writing.
+- First question: where does a Friday-only prompt come from? The schedule had no per-day windows. The smallest change was an optional `days` list on a window, which is also generally useful.
+- The summary reuses what's already in the journal: plans from `todays_answers`, and the notes `process_answer` already writes ("Ticked off: …", "Added tasks: …"). No new bookkeeping.
+
+**Decisions:**
+- **Friday's review *becomes* the week review, rather than being added.** Adding one at 17:00 would collide with the wrap-ups under the 25-minute minimum gap, and two reflective prompts back to back would be one too many.
+- **Mode-aware.** Monday–Friday for work, Saturday–Sunday for the weekend. The weekend summary doesn't drag the work week back in on Sunday evening, which matches T-10's intent.
+- **Pure function, summary shown in the popup.** `week_summary` lives in `buddy.py` with no UI, so it's tested directly. `ui.py` only displays it. Claude-written weekly questions get the same summary above them, and the Claude hint for `weekly` says so.
+- **`weekly` is an anchor kind**, so easing off (T-07) never drops it.
+- **No "you" judgement in the summary.** Counts and quotes only. The question asks for the reflection, with a "when" for next week's first step.
+
+**Checked:**
+- 22 tests pass.
+  - New `test_week_summary`: plans, ticked, added count, answered ratio, worries noted and came true, Saturday entries excluded from the work week, and a separate weekend summary.
+  - Schedule tests now check that Friday ends with `weekly` and Thursday with `review`.
+- `buddy.py week` on the real journal shows today's weekend plan and a thought.
+- `buddy.py preview weekly` shows the wording.
+- *Not verified:* how the shaded summary block looks in the Tk popup. I didn't pop a window on your screen during the loop.
+
+**Reflection:**
+- Moving `day_section` out of `todays_answers` made the summary short. The Claude writer has its own near-copy (`day_entries`), which could now share it. That's left alone to keep this commit to one task.
+- Two existing tests broke because they used Friday as "a normal day". Switching them to Thursday and asserting the Friday behaviour explicitly made the change visible in the tests.
+
+**Follow-ups:**
+- Let `claude_writer.day_entries` reuse `buddy.day_section`.
+- The summary could include the T-07 friction number if easing off kicked in that week.
+
+---
+
 ## T-07: Track skips and snoozes, and ease off when they rise (2026-12-05)
 
 **What changed:**

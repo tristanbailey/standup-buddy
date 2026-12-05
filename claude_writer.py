@@ -38,6 +38,8 @@ KIND_HINTS = {
     "wrapup": "the day is nearly over: what's left, and what will they finish before stopping",
     "review": "end of day: what did they achieve, what worked, what would they do differently",
     "mind": "not about the work: what's taking up space in their head right now",
+    "weekly": "end of the week: a summary of their week is shown above your question; ask them to reflect "
+              "on what went well, what to change, and set up one thing (with a when) for next week",
 }
 # Offered items Claude may ask about; the key is what process_answer() acts on.
 OFFER_KEYS = ("task", "neg_task", "rated_doubt", "top_doubt")

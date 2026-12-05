@@ -33,7 +33,7 @@ HERE = Path(__file__).resolve().parent
 KINDS = list(prompts.QUESTIONS)
 KIND_LABEL = {"start": "kick-off", "checkin": "check-in", "later": "what's next",
               "progress": "progress", "wrapup": "wrap-up", "review": "end of day",
-              "mind": "on your mind", "parked": "parked thought"}
+              "mind": "on your mind", "weekly": "week review", "parked": "parked thought"}
 DAY_ABBR = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 
 
@@ -53,6 +53,7 @@ class Window:
     end: time
     count: int = 1
     on_break: bool = False   # wait for a pause in typing/mouse before asking
+    days: list[str] | None = None   # only on these days, e.g. ["Fri"]; None = every day
 
 
 @dataclass
@@ -144,7 +145,7 @@ def _windows(raw: list[dict]) -> list[Window]:
         if w["kind"] not in KINDS:
             sys.exit(f"config: unknown window kind {w['kind']!r} (use one of {', '.join(KINDS)})")
         out.append(Window(w["kind"], hhmm(w["start"]), hhmm(w["end"]), int(w.get("count", 1)),
-                          bool(w.get("on_break", False))))
+                          bool(w.get("on_break", False)), w.get("days")))
     return out
 
 
@@ -152,7 +153,7 @@ def _windows(raw: list[dict]) -> list[Window]:
 # Schedule
 # ---------------------------------------------------------------------------
 
-ANCHOR_KINDS = ("start", "wrapup", "review")   # never dropped when easing off
+ANCHOR_KINDS = ("start", "wrapup", "review", "weekly")   # never dropped when easing off
 
 
 def build_schedule(cfg: Config, day: date, rng: random.Random, drop_share: float = 0.0) -> list[dict]:
@@ -164,6 +165,8 @@ def build_schedule(cfg: Config, day: date, rng: random.Random, drop_share: float
     chosen: list[tuple[datetime, Window]] = []
     gap = timedelta(minutes=cfg.min_gap)
     for w in sorted(cfg.windows, key=lambda w: w.start):
+        if w.days and DAY_ABBR[day.weekday()] not in w.days:
+            continue
         lo = datetime.combine(day, w.start)
         span = int((datetime.combine(day, w.end) - lo).total_seconds() // 60)
         for _ in range(w.count):
@@ -400,18 +403,25 @@ def append_entry(cfg: Config, when: datetime, kind: str,
     return path
 
 
-def todays_answers(cfg: Config, d: date) -> list[tuple[str, str]]:
-    """[(kind, first answer), ...] for today, oldest first, skips excluded."""
+def day_section(cfg: Config, d: date) -> str:
+    """The journal text under one day's heading ("" if none)."""
     path = week_file(cfg, d)
     if not path.exists():
-        return []
+        return ""
     text = path.read_text(encoding="utf-8")
     start = text.find(day_heading(d))
     if start < 0:
-        return []
+        return ""
     section = text[start + len(day_heading(d)):]
     nxt = section.find("\n## ")
-    section = section if nxt < 0 else section[:nxt]
+    return section if nxt < 0 else section[:nxt]
+
+
+def todays_answers(cfg: Config, d: date) -> list[tuple[str, str]]:
+    """[(kind, first answer), ...] for that day, oldest first, skips excluded."""
+    section = day_section(cfg, d)
+    if not section:
+        return []
     out = []
     parts = ENTRY_RE.split(section)
     # parts = [preamble, time, kind, body, time, kind, body, ...]
@@ -424,6 +434,52 @@ def todays_answers(cfg: Config, d: date) -> list[tuple[str, str]]:
         if answer and answer != "_(skipped)_":
             out.append((kind, answer))
     return out
+
+
+NOTE_RE = re.compile(r"^_(Ticked off|Added tasks?|Reality check): (.+)_$", re.M)
+
+
+def week_summary(cfg: Config, doubts: Doubts | None, d: date) -> str:
+    """The week so far, read back: plans, what got ticked off, how the
+    check-ins went, and what happened to the week's worries. Only days of
+    the same mode as d (work days, or weekend days)."""
+    monday = d - timedelta(days=d.weekday())
+    days = [monday + timedelta(days=i) for i in range((d - monday).days + 1)]
+    days = [x for x in days if DAY_ABBR[x.weekday()] in cfg.weekdays]
+    plans, ticked, added = [], [], 0
+    for day in days:
+        start = next((a for k, a in todays_answers(cfg, day) if k == "start"), None)
+        if start:
+            plans.append(f"{DAY_ABBR[day.weekday()]}: {snippet(start, 70)}")
+        for kind, text in NOTE_RE.findall(day_section(cfg, day)):
+            if kind == "Ticked off":
+                ticked.append(text)
+            elif kind.startswith("Added task"):
+                added += text.count("\u201c")
+    lines = [f"Your {'weekend' if cfg.mode == 'weekend' else 'week'} so far:"]
+    hist = [h for h in load_history(cfg) if monday.isoformat() <= h["at"][:10] <= d.isoformat()
+            and h.get("mode", "work") == cfg.mode and h["status"] != "snoozed"]
+    if hist:
+        answered = sum(h["status"] == "answered" for h in hist)
+        lines.append(f"\u2022 {answered} of {len(hist)} check-ins answered")
+    if plans:
+        lines.append("\u2022 Plans: " + "; ".join(plans))
+    if ticked:
+        lines.append(f"\u2022 Ticked off ({len(ticked)}): " + ", ".join(ticked[:6]) + (" \u2026" if len(ticked) > 6 else ""))
+    if added:
+        lines.append(f"\u2022 {added} task{'s' if added != 1 else ''} added")
+    if doubts:
+        week = [x for x in doubts.items if x["created"][:10] >= monday.isoformat()]
+        if week:
+            settled = sum(x["status"] in ("done", "let go") for x in week)
+            checked = [x for x in week if x["happened"] is not None]
+            bit = f"\u2022 {len(week)} thought{'s' if len(week) != 1 else ''} noted, {settled} sorted or let go"
+            if checked:
+                bit += f"; {sum(bool(x['happened']) for x in checked)} of {len(checked)} rated worries came true"
+            lines.append(bit)
+    if len(lines) == 1:
+        lines.append("\u2022 Nothing in the journal yet.")
+    return "\n".join(lines)
 
 
 # ---------------------------------------------------------------------------
@@ -620,6 +676,7 @@ def main(argv: list[str] | None = None) -> None:
     a = sub.add_parser("ask"); a.add_argument("kind", nargs="?", choices=KINDS, default="checkin")
     sub.add_parser("mind")
     sub.add_parser("schedule")
+    sub.add_parser("week")
     st = sub.add_parser("stats"); st.add_argument("days", nargs="?", type=int, default=14)
     p = sub.add_parser("preview"); p.add_argument("kind", nargs="?", choices=KINDS)
     p.add_argument("-n", type=int, default=6)
@@ -648,6 +705,8 @@ def main(argv: list[str] | None = None) -> None:
                   "because lots were skipped or snoozed lately.")
         if state.paused(now):
             print(f"\nPaused until {state.data['paused_until'][11:16]}")
+    elif args.cmd == "week":
+        print(week_summary(cfg, doubts, now.date()))
     elif args.cmd == "stats":
         print(stats(cfg, now.date(), args.days))
     elif args.cmd == "preview":

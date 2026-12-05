@@ -110,6 +110,14 @@ QUESTIONS: dict[str, list[str]] = {
         "Earlier you rated {rated_doubt} as {likely}/10 likely. What actually happened?",
         "[Quick reality check|One more thing]: {rated_doubt}. Did it [happen|come true]? How bad was it really?",
     ],
+    # End of the week: the summary above is read back first (buddy.week_summary).
+    "weekly": [
+        "Looking back at the week, what are you [proudest of|most pleased with], and what's one thing you'd do differently next week?",
+        "What moved forward this week because of you? And what's the [first thing|one thing] to set up for Monday, and when?",
+        "Which [day|moment] this week went best, and what made it work? How could you get more of that next week?",
+        "What [carried over|slipped] this week, and is it still worth doing? If so, when will it happen next week?",
+        "[If you were telling {stakeholder}|For the weekly update], what were the [wins|highlights] this week?",
+    ],
     # What's taking up space in your head?
     "mind": [
         "What's [taking up space|rattling around] in your head [right now|at the moment]?",
@@ -234,6 +242,11 @@ WEEKEND_QUESTIONS: dict[str, list[str]] = {
         "Anything you'd [like|want] to do [differently|the same] next weekend?",
         "What's [one thing|the first thing] you'd like to [carry into|remember for] the week ahead?",
         "Earlier you rated {rated_doubt} as {likely}/10 likely. What actually happened?",
+    ],
+    "weekly": [
+        "How was the weekend? What would you like more of next time?",
+        "What did you [enjoy|get done] this weekend, big or small? Anything you'd like ready for the week ahead?",
+        "Did the weekend [give you some rest|feel like a break]? What [helped|got in the way]?",
     ],
     "mind": [
         "What's [on your mind|rattling around in your head] [today|right now]?",
