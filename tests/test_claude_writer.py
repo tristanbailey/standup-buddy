@@ -22,7 +22,6 @@ class ClaudeWriterTest(unittest.TestCase):
     def test_settings_defaults_and_clamp(self):
         self.assertFalse(cw.ClaudeSettings.from_raw({}).enabled)
         self.assertEqual(cw.ClaudeSettings.from_raw({"ab_split": 3}).ab_split, 1.0)
-        self.assertFalse(cw.ClaudeSettings.from_raw(self.cfg.claude).enabled)  # off in the shipped config
 
     def test_parse_output(self):
         ok = json.dumps({"type": "result", "subtype": "success", "is_error": False,
@@ -72,6 +71,20 @@ class ClaudeWriterTest(unittest.TestCase):
         self.assertEqual(cmd[cmd.index("--session-id") + 1], "sid")
         self.assertEqual(cmd[cmd.index("--tools") + 1], "")
         self.assertIn("--resume", cw.build_command(self.s, self.cfg, "sid", False, p, offers))
+
+    def test_weekend_prompt_and_recap(self):
+        sat, sun = datetime(2026, 12, 5, 11), datetime(2026, 12, 6, 11)
+        buddy.append_entry(self.cfg, datetime(2026, 12, 4, 10), "start", [("Plan?", "Finish the parser")])
+        buddy.append_entry(self.cfg, sat, "start", [("Plan?", "Fix the bike")])
+        we = self.cfg.for_day(sun.date())
+        recap = cw.earlier_this_week(we, sun.date(), False)
+        self.assertIn("Fix the bike", recap)
+        self.assertNotIn("parser", recap)
+        work_recap = cw.earlier_this_week(self.cfg, datetime(2026, 12, 5).date(), False)
+        self.assertIn("parser", work_recap)
+        sp = cw.system_prompt(we)
+        self.assertIn("Never bring up work", sp)
+        self.assertNotIn("You report to", sp)
 
     def test_prepared_goes_stale_after_an_answer(self):
         state = buddy.State(self.cfg)

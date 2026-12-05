@@ -27,7 +27,35 @@ class BuddyTest(unittest.TestCase):
                 self.assertGreaterEqual((b - a).total_seconds(), self.cfg.min_gap * 60)
             self.assertEqual(s[0]["kind"], "start")
             self.assertEqual(s[-1]["kind"], "review")
-        self.assertEqual(buddy.build_schedule(self.cfg, datetime(2026, 12, 5).date(), random.Random()), [])
+
+    def test_weekend_profile(self):
+        sat, mon = datetime(2026, 12, 5).date(), datetime(2026, 12, 7).date()
+        we = self.cfg.for_day(sat)
+        self.assertEqual(we.mode, "weekend")
+        self.assertEqual(we.tasks_file.name, "personal.md")
+        self.assertIs(we.for_day(mon), self.cfg)          # back to work settings on Monday
+        self.assertEqual(self.cfg.for_day(mon).mode, "work")
+        s = buddy.build_schedule(self.cfg, sat, random.Random(4))
+        self.assertEqual([x["kind"] for x in s], ["start", "mind", "progress", "review"])
+        self.assertGreaterEqual(s[0]["at"], "2026-12-05T10:00")
+        # Weekend context and wording: nothing about the client or the project.
+        ctx, _ = buddy.build_context(we, datetime(2026, 12, 5, 11), random.Random(1))
+        self.assertEqual(ctx["mode"], "weekend")
+        rng = random.Random(0)
+        for kind in prompts.QUESTIONS:
+            for _ in range(40):
+                msg, _t = prompts.compose(kind, ctx, rng)
+                self.assertNotIn("{", msg)
+                self.assertNotIn(self.cfg.stakeholder, msg)
+                self.assertNotIn(self.cfg.project, msg)
+        # Tasks added at the weekend go to the personal list.
+        buddy.add_tasks(we, ["Fix the bike"])
+        self.assertEqual(buddy.open_tasks(we), ["Fix the bike"])
+        self.assertNotIn("Fix the bike", buddy.open_tasks(self.cfg))
+        # Weekend off: no prompts on Saturday.
+        off = buddy.Config.load(self.dir / "config.toml")
+        off.weekend = None
+        self.assertEqual(buddy.build_schedule(off, sat, random.Random()), [])
 
     def test_on_break_windows_flagged_in_schedule(self):
         s = buddy.build_schedule(self.cfg, datetime(2026, 12, 4).date(), random.Random(3))

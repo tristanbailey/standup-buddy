@@ -22,7 +22,7 @@ import random
 import re
 import sys
 import tomllib
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
 
@@ -76,18 +76,36 @@ class Config:
     doubts_file: Path
     state_file: Path
     claude: dict = field(default_factory=dict)   # raw [claude] section, see claude_writer.py
+    mode: str = "work"                           # "work", or "weekend" for the [weekend] profile
+    weekend: dict | None = None                  # weekend overrides, applied by for_day()
+    base: "Config | None" = field(default=None, repr=False)  # the work settings, on a weekend copy
+
+    def for_day(self, d: date) -> "Config":
+        """The settings for a given day: the [weekend] profile on its days
+        (its own windows, hours and task list), otherwise the work settings.
+        Always derived from the work settings, so it's safe to call on either."""
+        src = self.base or self
+        w = src.weekend
+        if not w or DAY_ABBR[d.weekday()] not in w["weekdays"]:
+            return src
+        return replace(src, mode="weekend", base=src, **w)
 
     @classmethod
     def load(cls, path: Path) -> "Config":
         raw = tomllib.loads(path.read_text(encoding="utf-8"))
         base = path.parent
         you, col, day, files = (raw.get(k, {}) for k in ("you", "colleague", "day", "files"))
-        windows = []
-        for w in raw.get("window", []):
-            if w["kind"] not in KINDS:
-                sys.exit(f"config: unknown window kind {w['kind']!r} (use one of {', '.join(KINDS)})")
-            windows.append(Window(w["kind"], hhmm(w["start"]), hhmm(w["end"]), int(w.get("count", 1)),
-                                  bool(w.get("on_break", False))))
+        windows = _windows(raw.get("window", []))
+        weekend = None
+        we = raw.get("weekend", {})
+        if we.get("enabled", False):
+            weekend = dict(
+                weekdays=we.get("weekdays", ["Sat", "Sun"]),
+                day_start=hhmm(we.get("start", "10:00")),
+                day_end=hhmm(we.get("end", "19:00")),
+                windows=_windows(we.get("window", [])),
+                tasks_file=base / we.get("tasks_file", "personal.md"),
+            )
         stale_after = int(day.get("stale_after_minutes", 30))
         return cls(
             name=you.get("name", ""),
@@ -110,7 +128,18 @@ class Config:
             doubts_file=base / files.get("doubts_file", "doubts.md"),
             state_file=base / ".buddy-state.json",
             claude=raw.get("claude", {}),
+            weekend=weekend,
         )
+
+
+def _windows(raw: list[dict]) -> list[Window]:
+    out = []
+    for w in raw:
+        if w["kind"] not in KINDS:
+            sys.exit(f"config: unknown window kind {w['kind']!r} (use one of {', '.join(KINDS)})")
+        out.append(Window(w["kind"], hhmm(w["start"]), hhmm(w["end"]), int(w.get("count", 1)),
+                          bool(w.get("on_break", False))))
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -119,6 +148,7 @@ class Config:
 
 def build_schedule(cfg: Config, day: date, rng: random.Random) -> list[dict]:
     """Random times inside each window, at least min_gap apart."""
+    cfg = cfg.for_day(day)  # on a weekend day this is the [weekend] profile
     if DAY_ABBR[day.weekday()] not in cfg.weekdays:
         return []
     chosen: list[tuple[datetime, Window]] = []
@@ -202,12 +232,19 @@ class State:
         self.cfg.state_file.write_text(json.dumps(self.data, indent=1))
 
     def today(self, now: datetime) -> list[dict]:
-        if self.data.get("date") != now.date().isoformat():
-            self.data["date"] = now.date().isoformat()
-            self.data["schedule"] = build_schedule(self.cfg, now.date(), random.Random())
-            self.data["last_status"] = None
-            self.save()
-        return self.data["schedule"]
+        new_day = self.data.get("date") != now.date().isoformat()
+        # Also retry a day with nothing scheduled: the config may have changed
+        # since (e.g. weekend prompts switched on).
+        if new_day or not self.data.get("schedule"):
+            schedule = build_schedule(self.cfg, now.date(), random.Random())
+            if new_day or schedule:
+                if new_day:
+                    self.data.pop("claude", None)  # yesterday's Claude session and question
+                    self.data["last_status"] = None
+                self.data["date"] = now.date().isoformat()
+                self.data["schedule"] = schedule
+                self.save()
+        return self.data.setdefault("schedule", [])
 
     def paused(self, now: datetime) -> bool:
         until = self.data.get("paused_until")
@@ -334,7 +371,8 @@ def rename_task(cfg: Config, task: str, new: str) -> bool:
 def add_tasks(cfg: Config, items: list[str]) -> None:
     if not items:
         return
-    existing = cfg.tasks_file.read_text(encoding="utf-8") if cfg.tasks_file.exists() else "# Tasks\n"
+    existing = cfg.tasks_file.read_text(encoding="utf-8") if cfg.tasks_file.exists() else \
+        ("# Personal tasks\n" if cfg.mode == "weekend" else "# Tasks\n")
     existing = existing.rstrip("\n") + "\n" + "".join(f"- [ ] {t}\n" for t in items)
     cfg.tasks_file.write_text(existing, encoding="utf-8")
 
@@ -386,7 +424,7 @@ def build_context(cfg: Config, now: datetime, rng: random.Random,
     top = doubts.most_counted() if doubts else None
     ctx = {
         "name": cfg.name, "boss": cfg.boss, "stakeholder": cfg.stakeholder, "project": cfg.project,
-        "day": f"{now:%A}", "mins_left": mins_left, "returning": returning,
+        "day": f"{now:%A}", "mins_left": mins_left, "returning": returning, "mode": cfg.mode,
         "plan": snippet(latest["start"]) if "start" in latest else None,
         "doing": snippet(latest["checkin"]) if "checkin" in latest else None,
         "later": snippet(latest["later"]) if "later" in latest else None,
@@ -492,10 +530,10 @@ def main(argv: list[str] | None = None) -> None:
     c = sub.add_parser("claude"); c.add_argument("kind", nargs="?", choices=KINDS, default="checkin")
     args = ap.parse_args(argv)
 
-    cfg = Config.load(args.config)
+    now = datetime.now()
+    cfg = Config.load(args.config).for_day(now.date())
     state = State(cfg)
     doubts = Doubts(cfg.doubts_file)
-    now = datetime.now()
 
     if args.cmd == "schedule":
         sched = state.today(now)

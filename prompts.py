@@ -185,6 +185,84 @@ STAKES: dict[str, list[str]] = {
     ],
 }
 
+# ---------------------------------------------------------------------------
+# Weekend: personal tasks, said as a friend rather than a colleague. Same kinds
+# and fields, so follow-ups, tasks and thoughts work the same way, but nothing
+# about {stakeholder} or {project}, and rest counts as a good use of the day.
+# ---------------------------------------------------------------------------
+
+WEEKEND_QUESTIONS: dict[str, list[str]] = {
+    "start": [
+        "What would make today feel [like a good one|well spent]? [One thing|Just one] is plenty.",
+        "Anything [personal|around the house|for yourself] you'd like to [get done|sort] today? When [might you|will you] do it?",
+        "What's the [one|main] [errand|job|thing] you'd [like|love] to have [off your plate|done] by tonight? What's the first step?",
+        "What's the plan for today: [jobs, rest, people|a bit of everything|mostly rest]? What comes first?",
+        "Is there [something you've been putting off|a little job that keeps nagging] that [fits|could fit] today? When?",
+        "What would you like [time for|to make room for] today that isn't work?",
+        "{task} is [still|] on your list. Is today a good day for it, or [another time|not this weekend]?",
+        "{neg_task} is written as something to avoid. What will you do instead?",
+    ],
+    "checkin": [
+        "How's the day [going|shaping up] so far?",
+        "What are you [up to|doing] [right now|at the moment]?",
+        "[Getting some rest in|Doing something you enjoy] today? What's been [good|the best bit] so far?",
+        "Still on {doing}, or have you [moved on|switched to something else]?",
+    ],
+    "later": [
+        "Anything [later today|this afternoon|this evening] you'd like to [fit in|get to]? When?",
+        "When will you [get to|fit in] {task}? [Today|Tomorrow|Some time next week]?",
+        "What's [next|after this], and roughly when?",
+        "Anything you'd like ready for [the week ahead|Monday]? When will you [do it|sort it]?",
+    ],
+    "progress": [
+        "This morning you [mentioned|said] {plan}. How's [that going|it looking]?",
+        "Did {task} [get done|happen]? [No pressure|Either is fine] if not.",
+        "What have you [done|got through] today [so far|], [big or small|including the small stuff]?",
+        "How's {doing} [going|coming along]?",
+        "Is there a [small|quick] [job|thing] you could [finish|do] in the next [half hour|hour] that would feel good to [tick off|have done]?",
+    ],
+    "wrapup": [
+        "[The day's|Today's] [winding down|nearly over]. Anything [small|quick] you'd like to [finish|do] before you [stop|switch off]?",
+        "About {mins_left} minutes until [the evening|you planned to stop]. Anything [left|open] you'd like to [wrap up|let go of for today]?",
+        "Is {task} [happening|going to happen] today, or [shall we|would you rather] [move it|leave it for another day]?",
+    ],
+    "review": [
+        "What [did you do|happened] today that you [enjoyed|liked]?",
+        "What did you get done today, [big or small|including the little things]?",
+        "Did you get [some rest|time for yourself] today? What [helped|made room for it]?",
+        "How did today [compare to|match] {plan}?",
+        "Anything you'd [like|want] to do [differently|the same] next weekend?",
+        "What's [one thing|the first thing] you'd like to [carry into|remember for] the week ahead?",
+        "Earlier you rated {rated_doubt} as {likely}/10 likely. What actually happened?",
+    ],
+    "mind": [
+        "What's [on your mind|rattling around in your head] [today|right now]?",
+        "Anything [nagging at you|in the background] that's getting in the way of [switching off|relaxing]?",
+        "Is [work|the week ahead] [creeping in|on your mind]? What would help you [park it|set it aside] until Monday?",
+        "{top_doubt} has come up {top_count} times now. Is it worth [setting aside ten minutes|a quick plan] to deal with it?",
+    ],
+}
+
+WEEKEND_OPENERS: dict[str, list[str]] = {
+    "any": ["Hey{comma_name}.", "Hi{comma_name}.", "Quick one{comma_name}."],
+    "start": ["Morning{comma_name}.", "Happy {day}{comma_name}.", "[Weekend|{day}] check-in, short and sweet."],
+    "wrapup": ["[Evening's|The evening's] [coming|nearly here]{comma_name}."],
+    "review": ["[Nice day|That's the day]{comma_name}.", "Before you [switch off|relax for the evening]..."],
+    "mind": ["Not about jobs this time{comma_name}.", "Hey{comma_name}."],
+    "returning": OPENERS["returning"],
+}
+
+# No one is waiting on weekend jobs, so the last line is about you, used rarely.
+WEEKEND_STAKES: dict[str, list[str]] = {
+    "any": ["[No pressure|No rush], it's the weekend.", "Rest counts too."],
+    "wrapup": ["[Monday|The week] [starts easier|goes better] with less hanging over you."],
+}
+
+BANKS = {
+    "work": (QUESTIONS, OPENERS, STAKES),
+    "weekend": (WEEKEND_QUESTIONS, WEEKEND_OPENERS, WEEKEND_STAKES),
+}
+
 _CHOICE = re.compile(r"\[([^\[\]]*)\]")
 
 
@@ -231,20 +309,23 @@ def compose(kind: str, ctx: dict, rng: random.Random | None = None,
     ctx = dict(ctx)
     ctx["comma_name"] = f", {ctx['name']}" if ctx.get("name") else ""
 
-    question = _pick(QUESTIONS[kind], ctx, rng, avoid) or QUESTIONS[kind][0]
+    questions, openers, stakes = BANKS.get(ctx.get("mode") or "work", BANKS["work"])
+    question = _pick(questions[kind], ctx, rng, avoid) or questions[kind][0]
 
     parts = []
     if ctx.get("returning"):
-        parts.append(rng.choice(OPENERS["returning"]))
+        parts.append(rng.choice(openers["returning"]))
     elif rng.random() < 0.55:
-        pool = OPENERS[kind] if kind in ("start", "review", "mind") else OPENERS["any"] + OPENERS.get(kind, []) * 2
+        pool = openers[kind] if kind in ("start", "review", "mind") else openers["any"] + openers.get(kind, []) * 2
         opener = _pick(pool, ctx, rng, set())
         if opener:
             parts.append(opener)
     parts.append(question)
     stakes_chance = {"wrapup": 0.6, "review": 0.35, "mind": 0.0}.get(kind, 0.25)
+    if ctx.get("mode") == "weekend":
+        stakes_chance /= 3
     if rng.random() < stakes_chance:
-        stake = _pick(STAKES["any"] + STAKES.get(kind, []) * 2, ctx, rng, set())
+        stake = _pick(stakes["any"] + stakes.get(kind, []) * 2, ctx, rng, set())
         if stake:
             parts.append(stake)
 

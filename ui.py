@@ -199,11 +199,16 @@ class Card:
 
 class App:
     def __init__(self, cfg: Config, state: State, doubts: Doubts):
-        self.cfg, self.state, self.doubts = cfg, state, doubts
+        self.base_cfg, self.state, self.doubts = cfg, state, doubts
         self.root = tk.Tk()
         self.root.withdraw()
         self.busy = False
         self.writer = ClaudeWriter(cfg, state, ClaudeSettings.from_raw(cfg.claude), doubts)
+
+    @property
+    def cfg(self) -> Config:
+        """Today's settings: the [weekend] profile at weekends."""
+        return self.base_cfg.for_day(datetime.now().date())
 
     # -- recording a thought ------------------------------------------------
     def record_doubt(self, res: dict) -> str:
@@ -409,6 +414,7 @@ class App:
         schedule = self.state.today(now)
         if self.state.paused(now):
             return
+        self.writer.cfg = self.cfg
         self.writer.ensure(schedule, now)
         d = self.doubts.due_parked(now)
         if d:

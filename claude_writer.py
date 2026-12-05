@@ -69,11 +69,21 @@ class ClaudeSettings:
 # ---------------------------------------------------------------------------
 
 def system_prompt(cfg: Config) -> str:
-    who = cfg.name or "the person you work with"
-    return f"""You are {cfg.boss}, a friendly colleague of {who}, working together on {cfg.project}. \
+    if cfg.mode == "weekend":
+        who = cfg.name or "the person you check in on"
+        intro = f"""You are {cfg.boss}, a friend of {who}. At the weekend a short check-in from you pops up \
+on their screen a few times a day, about personal things: errands, jobs around the house, plans, people, \
+and rest. Never bring up work, {cfg.project} or {cfg.stakeholder}. Rest and fun count as a day well spent, \
+so keep it light and never push. Your job in this conversation is to write the next check-in each time \
+you're asked.
+"""
+    else:
+        who = cfg.name or "the person you work with"
+        intro = f"""You are {cfg.boss}, a friendly colleague of {who}, working together on {cfg.project}. \
 You report to {cfg.stakeholder}. A few times a day a short check-in from you pops up on their screen, \
 and they type a reply. Your job in this conversation is to write the next check-in each time you're asked.
-
+"""
+    return intro + f"""
 How to write it (these come from research on what actually helps people follow through):
 - A brief opener (optional, under 15 words) and one short question (under 35 words). Plain, warm, \
 conversational. No emoji, no exclamation-mark cheerleading.
@@ -125,12 +135,16 @@ def privacy_filter(text: str, share_doubts: bool) -> str:
 
 
 def earlier_this_week(cfg: Config, d, share_doubts: bool, limit: int = 6000) -> str:
+    """Earlier days this week, only those of the same kind as today (work
+    days for a work day, weekend days for a weekend day)."""
     path = buddy.week_file(cfg, d)
     if not path.exists():
         return ""
     text = path.read_text(encoding="utf-8")
     cut = text.find(buddy.day_heading(d))
     before = (text if cut < 0 else text[:cut]).strip()
+    days = before.split("\n## ")
+    before = "\n## ".join([days[0]] + [day for day in days[1:] if day[:3] in cfg.weekdays])
     if not share_doubts:
         parts = before.split("\n### ")
         before = "\n### ".join([parts[0]] + [p for p in parts[1:] if keep_entry(p, False)])

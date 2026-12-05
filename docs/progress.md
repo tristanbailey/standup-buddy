@@ -25,6 +25,48 @@ differently next time.
 
 ---
 
+## T-10: Weekend mode for personal tasks (2026-12-05)
+
+**What changed:**
+- A `[weekend]` section in `config.toml` (on, Sat/Sun, 10:00–19:00, four windows, `personal.md` task list).
+- `Config.for_day(date)` returns the weekend profile on those days and the work settings otherwise.
+- `prompts.py` gains a weekend question bank, openers and stakes (`BANKS`), chosen by `ctx["mode"]`.
+- The Claude writer gets a weekend version of Sam's instructions, and its week recap only includes days of the same type.
+- `State.today` rebuilds an empty schedule on the same day, so a config change takes effect without waiting for tomorrow.
+- 2 new tests; 1 old test updated.
+
+**How I approached it:**
+- Checked first that T-10 didn't depend on an unfinished task. It doesn't: it only touches the schedule, config and prompt bank.
+- Rather than threading a mode flag through every call, I made the weekend a *copy of the config* with different windows, hours and task file. Everything downstream already takes a `Config` (schedule, tasks, context, journal, Claude writer), so it all switched with almost no other changes.
+
+**Decisions:**
+- **A profile, not a new kind.** The weekend reuses the seven kinds and the same `{field}` placeholders, so follow-ups, `+` tasks, `?` thoughts and the reality check all work unchanged. Only the wording and the schedule differ.
+- **`for_day` always derives from the work settings** (`base`). Otherwise an app started on a Saturday would keep the weekend settings into Monday. `App.cfg` is now a property that calls `for_day` for today, and the Claude writer is handed it each tick.
+- **Separate personal task list.** Weekend `+` lines go to `personal.md` (git-ignored, user data), so work tasks don't show up on Saturday and errands don't show up on Monday.
+- **Tone.** A friend, not a colleague: no `{stakeholder}`/`{project}`, "no pressure" and "rest counts too" as the rare last line (a third of the weekday chance), and questions that treat rest as a valid answer. The "when / first step" structure is kept, because that's the strongest finding.
+- **Fewer prompts.** 4 instead of 10, with the two mid-day ones waiting for a break.
+- **Claude's recap is filtered by day type.** On Saturday it had been quoting Friday's XLS work. Now a weekend session only sees weekend days, and Monday's only sees work days.
+- **Empty schedule rebuilt the same day.** Today's empty Saturday schedule was already cached in the state file, so turning weekends on wouldn't have shown until next week. It only saves when the rebuild finds something, so a quiet day doesn't rewrite the file every tick.
+
+**Checked:**
+- 19 tests pass. They check the weekend profile, switching back on Monday, the schedule, no stakeholder/project words across 280 weekend prompts, the personal task list, and weekend off.
+- `buddy.py schedule` today now lists 4 weekend prompts.
+- `buddy.py preview` shows the new wording.
+- Two real `buddy.py claude` calls gave light, personal questions with no work references.
+- *Not verified:* the running launchd app. It loaded the config at start, so it needs a restart to see `[weekend]`.
+
+**Reflection:**
+- Treating the weekend as "the same app with a different config" kept this to about 150 lines, most of them question text.
+- My first schedule check was muddled; I rewrote it to one line once `for_day` swapped `weekdays` too.
+- I also nearly made `State.today` save every 20 s on empty days. Thinking about what the tick loop does to the state file caught it.
+- CLAUDE.md arrived mid-task. Its rules (commit when done, tokens line, progress entry) now shape how tasks finish.
+
+**Follow-ups:**
+- Restart the launch agent to pick up `[weekend]`.
+- Possibly a Sunday-evening "what's one thing for Monday?" prompt, tying into T-06's weekly review.
+
+---
+
 ## T-11: Explore how Claude might write the prompts (2026-12-05)
 
 **What changed:**

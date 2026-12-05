@@ -74,6 +74,10 @@ Each one comes from the evidence in [standup-buddy-research.md](standup-buddy-re
 - R12. Python 3.11+ standard library and tkinter only; works on macOS, Windows and Linux.
 - R13. Every feature that can't work on a platform falls back to the plain behaviour.
 
+### Weekend
+
+- R14. Weekend days use their own profile: hours, windows, a personal task list, and a friend's tone that never mentions work. It can be switched off.
+
 ## Tasks
 
 Add a task by giving it the next ID and a one-line description. Keep it
@@ -88,6 +92,7 @@ Format: `- [ ] T-NN: what it is (requirement IDs)`
 - [x] T-02: On-my-mind tracking, follow-up questions and positive task wording (R7, R8, R10, R11)
 - [x] T-03: Research summary and design notes in `docs/`
 - [x] T-04: Time mid-day prompts to natural breaks in keyboard and mouse input (R4, R13)
+- [x] T-10: Weekend mode: a separate set of prompts and windows for personal tasks on Saturday and Sunday, with its own tone and task list (R1, R5, R6, R10, R14)
 - [x] T-11: Explore how Claude might write the prompts; built a prototype that writes the next question ahead through the Claude Code CLI, one conversation per day (R6, R12, R13)
 
 ### To do
@@ -98,4 +103,3 @@ Format: `- [ ] T-NN: what it is (requirement IDs)`
 - [ ] T-07: Track skip and snooze rates, and send fewer prompts when they rise (R3)
 - [ ] T-08: Better break detection: app switches, a meeting ending, a git commit (R4)
 - [ ] T-09: Tray icon showing the next check-in time (R3)
-- [ ] T-10: Weekend mode: a separate set of prompts and windows for personal tasks on Saturday and Sunday, with its own tone and task list (R1, R5, R6, R10)

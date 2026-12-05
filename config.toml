@@ -89,6 +89,43 @@ start = "17:15"
 end = "17:35"
 count = 1
 
+# Weekend: a separate, lighter set of prompts for personal things (errands,
+# jobs around the house, plans, rest), with its own hours, windows and task
+# list. Sam asks as a friend, never about work. Set enabled = false to have
+# no prompts at the weekend.
+[weekend]
+enabled = true
+weekdays = ["Sat", "Sun"]
+start = "10:00"
+end = "19:00"                 # "end of day" for the wrap-up countdown
+tasks_file = "personal.md"    # personal checklist, separate from tasks.md
+
+[[weekend.window]]
+kind = "start"
+start = "10:00"
+end = "11:00"
+count = 1
+
+[[weekend.window]]
+kind = "mind"
+start = "12:00"
+end = "14:30"
+count = 1
+on_break = true
+
+[[weekend.window]]
+kind = "progress"
+start = "14:30"
+end = "16:30"
+count = 1
+on_break = true
+
+[[weekend.window]]
+kind = "review"
+start = "18:00"
+end = "19:00"
+count = 1
+
 [files]
 journal_dir = "journal"   # one markdown file per ISO week, e.g. journal/2026-W49.md
 tasks_file = "tasks.md"   # optional checklist: "- [ ] thing". Sam asks about open items.
