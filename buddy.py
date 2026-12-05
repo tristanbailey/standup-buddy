@@ -297,7 +297,12 @@ class Asker:
     everything stays on the main thread (required on macOS)."""
 
     def __init__(self, cfg: Config, state: State):
-        import tkinter as tk  # imported lazily so `preview`/`schedule` work headless
+        try:
+            import tkinter as tk  # imported lazily so `preview`/`schedule` work headless
+        except ImportError:
+            v = f"{sys.version_info.major}.{sys.version_info.minor}"
+            sys.exit(f"This Python ({sys.executable}) has no Tk support, which the popup needs.\n"
+                     f"Homebrew users: brew install python-tk@{v}")
         self.tk = tk
         self.cfg, self.state = cfg, state
         self.root = tk.Tk()
