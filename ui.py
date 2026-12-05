@@ -6,6 +6,7 @@ loop polls the schedule with root.after.
 
 from __future__ import annotations
 
+import os
 import random
 import tkinter as tk
 from datetime import datetime, timedelta
@@ -15,7 +16,11 @@ from buddy import (KIND_LABEL, week_summary, Config, Doubts, State, append_entry
                    add_tasks, default_park_time, log_event, parse_clock, plain_text, process_answer,
                    ready_to_ask, rename_task, snippet)
 from claude_writer import ClaudeSettings, ClaudeWriter
-from buddy import BreakSignals, cancel_rest_of_day, next_checkin, repo_heads
+import subprocess
+import sys
+from pathlib import Path
+
+from buddy import BreakSignals, cancel_rest_of_day, next_checkin, repo_heads, take_commands
 from idle import frontmost_app, idle_seconds
 
 FONT = "TkDefaultFont"
@@ -215,6 +220,7 @@ class App:
         self.writer = ClaudeWriter(cfg, state, ClaudeSettings.from_raw(cfg.claude), doubts)
         self.signals = BreakSignals(cfg)
         self.strip: StatusStrip | None = None
+        self.tray: subprocess.Popen | None = None
 
     @property
     def cfg(self) -> Config:
@@ -454,10 +460,54 @@ class App:
 
     # -- background loop --------------------------------------------------------
     def run(self) -> None:
-        if self.base_cfg.show_status:
+        if self.base_cfg.tray:
+            self.tray = self.start_tray()
+        if self.base_cfg.show_status and not self.tray:
             self.strip = StatusStrip(self)
         self.tick()
-        self.root.mainloop()
+        self.poll_commands()
+        try:
+            self.root.mainloop()
+        finally:
+            if self.tray:
+                self.tray.terminate()
+
+    # -- the optional menu-bar / tray icon (tray.py, its own process) ------------
+    def start_tray(self) -> subprocess.Popen | None:
+        from tray import backend
+        if not backend():
+            print("Tray icon: no rumps (macOS) or pystray+pillow installed; using the status strip.", flush=True)
+            return None
+        script = Path(__file__).resolve().parent / "tray.py"
+        try:
+            return subprocess.Popen([sys.executable, str(script), "--state", str(self.base_cfg.state_file),
+                                     "--commands", str(self.base_cfg.commands_file),
+                                     "--boss", self.base_cfg.boss, "--parent", str(os.getpid())])
+        except OSError as e:
+            print(f"Tray icon: couldn't start ({e}); using the status strip.", flush=True)
+            return None
+
+    def poll_commands(self) -> None:
+        """Menu clicks from the tray icon, checked every second."""
+        try:
+            for cmd in take_commands(self.base_cfg.commands_file, datetime.now()):
+                self.run_command(cmd)
+        finally:
+            self.root.after(1000, self.poll_commands)
+
+    def run_command(self, cmd: str) -> None:
+        if cmd == "ask_now":
+            self.ask_next_now()
+        elif cmd == "mind" and not self.busy:
+            self.mind()
+        elif cmd == "pause60":
+            self.pause_for(60)
+        elif cmd == "resume":
+            self.pause_for(None)
+        elif cmd == "done":
+            self.done_for_today()
+        if self.strip:
+            self.strip.refresh()
 
     def tick(self) -> None:
         try:

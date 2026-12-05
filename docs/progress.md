@@ -25,6 +25,45 @@ differently next time.
 
 ---
 
+## T-13: Menu-bar / tray icon as an optional extra (2026-12-05)
+
+**What changed:**
+- New `tray.py`: a menu-bar icon (`rumps`, macOS) or tray icon (`pystray` + `pillow`, Windows/Linux).
+  - It shows "Sam 14:36" (or "Sam ⏸" when paused), with the full status line and the strip's menu: ask now, on my mind, pause 1 hour, resume, done for today.
+  - It runs as its own process, reads `.buddy-state.json` every 5 s, and quits when the app's PID goes away.
+- `buddy.send_command` / `take_commands`: a one-way channel through `.buddy-commands.jsonl` (git-ignored). The app picks commands up every second (`App.poll_commands`) and drops any older than 2 minutes or not on the allowed list.
+- `App.run` starts the icon when `[status] tray = true` and a backend is installed. Otherwise it shows the T-09 strip and logs why.
+- R12 is amended in the PRD: optional extras are allowed if the app works fully without them.
+
+**How I approached it:**
+- Tristan chose "optional extra", the same pattern as the Claude mode.
+- The real design question was the event loop. On macOS, AppKit (rumps) and Tk both need the main thread. Running both in one process means fragile hacks. A **separate process** sidesteps it completely: Tk keeps its loop, rumps gets its own, and they talk through files the app already uses (the state file for reading, plus one new commands file).
+- I checked first: none of `rumps`, `pystray` or `pillow` is installed on this Mac, and I didn't install them without asking. So the backend code is written against their documented APIs but **not yet run**. Everything around it is tested and was checked live.
+
+**Decisions:**
+- **Commands as JSON lines, taken by rename** (`path.replace(work)`), so a click landing mid-read goes to a fresh file instead of being lost.
+- **Only listed commands are accepted, and stale ones are dropped.** If the app was down, a "done for today" clicked an hour ago shouldn't fire on restart.
+- **The icon's status comes from the same `next_checkin()`** as the strip, but ignores a schedule whose `date` isn't today.
+- **No off-main-thread UI updates** in the rumps backend. I first had a `threading.Timer` refresh after a click, which AppKit doesn't allow, and replaced it with a 5 s `rumps.timer` re-read.
+- **The parent-PID check** stops orphaned icons if the launch agent restarts the app.
+
+**Checked:**
+- 29 tests pass. The new `tests/test_tray.py` covers the command round trip (invalid, unknown and stale commands dropped, file cleared), the status text for empty, next, paused and yesterday, and a backend that's optional.
+- Live, with the launch agent:
+  - It logged "no rumps … using the status strip" and showed the strip.
+  - `pause60` then `resume` sent through the commands file set and cleared `paused_until` in the running app within 2.5 s.
+- *Not verified:* the rumps and pystray icons themselves. The packages aren't installed.
+
+**Reflection:**
+- Splitting the icon into its own process turned a risky integration into ~150 lines with a testable seam, the commands file. That's the same lesson as the Claude writer: a subprocess plus a file beats sharing a loop.
+- The fallback message didn't show in the launchd log at first, because stdout to a file is block-buffered. `flush=True` fixed it. Worth remembering for any background logging.
+
+**Follow-ups:**
+- Install `rumps` and check the icon, menu and quit-with-parent on this Mac.
+- Possibly show the icon in amber while easing off (T-07) or during a meeting hold (T-08).
+
+---
+
 ## T-09: Show the next check-in on screen (2026-12-05)
 
 **What changed:**

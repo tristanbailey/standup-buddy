@@ -83,6 +83,8 @@ class Config:
     state_file: Path
     history_file: Path = Path(".buddy-history.jsonl")
     show_status: bool = False     # the small "next check-in" strip (ui.StatusStrip)
+    tray: bool = False            # menu-bar / tray icon (tray.py), if its package is installed
+    commands_file: Path = Path(".buddy-commands.jsonl")
     claude: dict = field(default_factory=dict)   # raw [claude] section, see claude_writer.py
     mode: str = "work"                           # "work", or "weekend" for the [weekend] profile
     weekend: dict | None = None                  # weekend overrides, applied by for_day()
@@ -142,6 +144,8 @@ class Config:
             state_file=base / ".buddy-state.json",
             history_file=base / ".buddy-history.jsonl",
             show_status=bool(raw.get("status", {}).get("show", False)),
+            tray=bool(raw.get("status", {}).get("tray", False)),
+            commands_file=base / ".buddy-commands.jsonl",
             claude=raw.get("claude", {}),
             weekend=weekend,
         )
@@ -284,6 +288,38 @@ def next_checkin(schedule: list[dict], now: datetime, paused_until: str | None =
     when = "due now" if at <= now else f"~{at:%H:%M}"
     extra = " \u00b7 at a break" if nxt.get("on_break") else ""
     return f"Next: {KIND_LABEL[nxt['kind']]} {when}{extra}"
+
+
+COMMANDS = ("ask_now", "mind", "pause60", "resume", "done")
+
+
+def send_command(path: Path, cmd: str) -> None:
+    """Used by tray.py: ask the running app to do something."""
+    with path.open("a", encoding="utf-8") as f:
+        f.write(json.dumps({"cmd": cmd, "at": datetime.now().isoformat(timespec="seconds")}) + "\n")
+
+
+def take_commands(path: Path, now: datetime, max_age: int = 120) -> list[str]:
+    """Read and clear pending commands. Old ones (the app wasn't running)
+    are dropped rather than acted on late."""
+    if not path.exists() or path.stat().st_size == 0:
+        return []
+    work = path.with_suffix(".taking")
+    try:
+        path.replace(work)          # new clicks go to a fresh file meanwhile
+        lines = work.read_text(encoding="utf-8").splitlines()
+        work.unlink()
+    except OSError:
+        return []
+    out = []
+    for line in lines:
+        try:
+            c = json.loads(line)
+        except ValueError:
+            continue
+        if c.get("cmd") in COMMANDS and (now - datetime.fromisoformat(c["at"])).total_seconds() <= max_age:
+            out.append(c["cmd"])
+    return out
 
 
 def cancel_rest_of_day(schedule: list[dict]) -> None:

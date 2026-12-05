@@ -10,7 +10,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Commands
 
-The project uses only the standard library: Python 3.11+ with tkinter, and no pip installs. pytest isn't installed, so use unittest.
+The project uses only the standard library: Python 3.11+ with tkinter, and no pip installs. The exceptions are optional extras that must degrade gracefully: the `claude` CLI (`claude_writer.py`) and `rumps`/`pystray` (`tray.py`, its own process). pytest isn't installed, so use unittest.
 
 ```bash
 python3 -m unittest discover -s tests                                  # all tests

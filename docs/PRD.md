@@ -71,7 +71,7 @@ Each one comes from the evidence in [standup-buddy-research.md](standup-buddy-re
 
 ### Platform
 
-- R12. Python 3.11+ standard library and tkinter only; works on macOS, Windows and Linux.
+- R12. Python 3.11+ standard library and tkinter only; works on macOS, Windows and Linux. Optional extras (the `claude` CLI, a tray package) may add features, but the app must work fully without them.
 - R13. Every feature that can't work on a platform falls back to the plain behaviour.
 
 ### Weekend
@@ -97,10 +97,10 @@ Format: `- [ ] T-NN: what it is (requirement IDs)`
 - [x] T-12: Let Claude make the follow-up calls the regexes make now: plan with no time, "not yet" answers, tasks in free text (R7, R10)
 - [x] T-08: Better break detection: app switches, a meeting ending, a git commit (R4)
 - [x] T-09: Show the next check-in time on screen: a small always-on-top status strip with a quick menu, since a real tray icon isn't possible with the standard library (see T-13) (R3)
+- [x] T-13: A real menu-bar / tray icon as an optional extra (`rumps` on macOS, `pystray` + `pillow` elsewhere), falling back to the status strip (R3, R12)
 - [x] T-10: Weekend mode: a separate set of prompts and windows for personal tasks on Saturday and Sunday, with its own tone and task list (R1, R5, R6, R10, R14)
 - [x] T-11: Explore how Claude might write the prompts; built a prototype that writes the next question ahead through the Claude Code CLI, one conversation per day (R6, R12, R13)
 
 ### To do
 
 - [ ] T-05: Optional LLM mode: run the T-11 prototype with `ab_split = 0.5` for two weeks, compare skips, snoozes and plans-with-a-when against templates, then keep, tune or drop it (R6, R13)
-- [ ] T-13: A real menu-bar / tray icon. Needs a package outside the standard library (`rumps` on macOS, `pystray` elsewhere), so it needs a decision on R12 first, as an optional extra like the Claude mode (R3, R12)
