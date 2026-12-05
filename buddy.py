@@ -9,6 +9,7 @@ set windows, and writes your answers to one markdown file per week.
     python buddy.py schedule        show today's planned check-ins
     python buddy.py preview [kind]  print sample questions without a popup
     python buddy.py pause [today|45m|2h]   /   python buddy.py resume
+    python buddy.py claude [kind]   have Claude write one question now (test)
 
 Stdlib only (Python 3.11+ with tkinter).
 """
@@ -74,6 +75,7 @@ class Config:
     tasks_file: Path
     doubts_file: Path
     state_file: Path
+    claude: dict = field(default_factory=dict)   # raw [claude] section, see claude_writer.py
 
     @classmethod
     def load(cls, path: Path) -> "Config":
@@ -107,6 +109,7 @@ class Config:
             tasks_file=base / files.get("tasks_file", "tasks.md"),
             doubts_file=base / files.get("doubts_file", "doubts.md"),
             state_file=base / ".buddy-state.json",
+            claude=raw.get("claude", {}),
         )
 
 
@@ -486,6 +489,7 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("-n", type=int, default=6)
     pa = sub.add_parser("pause"); pa.add_argument("duration", nargs="?", default="today")
     sub.add_parser("resume")
+    c = sub.add_parser("claude"); c.add_argument("kind", nargs="?", choices=KINDS, default="checkin")
     args = ap.parse_args(argv)
 
     cfg = Config.load(args.config)
@@ -520,6 +524,15 @@ def main(argv: list[str] | None = None) -> None:
         state.data["paused_until"] = until.isoformat(timespec="minutes")
         state.save()
         print(f"Paused until {until:%a %H:%M}.")
+    elif args.cmd == "claude":
+        from claude_writer import ClaudeSettings, ClaudeWriter
+        s = ClaudeSettings.from_raw(cfg.claude)
+        if not s.enabled:
+            print("Note: [claude] enabled = false in config.toml, so the app won't use Claude yet.\n")
+        print(ClaudeWriter(cfg, state, s, doubts).try_now(args.kind, now))
+        err = state.data.get("claude", {}).get("last_error")
+        if err:
+            print(f"\nLast background error: {err}")
     elif args.cmd == "resume":
         state.data.pop("paused_until", None)
         state.save()

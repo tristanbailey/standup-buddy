@@ -93,3 +93,15 @@ count = 1
 journal_dir = "journal"   # one markdown file per ISO week, e.g. journal/2026-W49.md
 tasks_file = "tasks.md"   # optional checklist: "- [ ] thing". Sam asks about open items.
 doubts_file = "doubts.md" # nagging thoughts and what you chose to do with them
+
+# Optional: Claude writes Sam's questions, using the Claude Code CLI and your
+# own Claude plan (no API key). The next question is written in the background
+# right after you answer, so popups never wait. If anything goes wrong, the
+# usual templates are used. Try one with: python buddy.py claude checkin
+[claude]
+enabled = true
+command = "claude"        # the Claude Code CLI
+model = "sonnet"          # sonnet, opus, haiku ...
+ab_split = 0.5            # share of prompts Claude writes; the rest use templates, to compare
+timeout_seconds = 90
+share_doubts = false      # also send your nagging thoughts (doubts.md, mind answers)?

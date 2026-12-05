@@ -3,3 +3,4 @@ journal/
 .doubts.json
 doubts.md
 __pycache__/
+.sam-claude/

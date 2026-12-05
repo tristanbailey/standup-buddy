@@ -14,6 +14,7 @@ import prompts
 from buddy import (KIND_LABEL, Config, Doubts, State, append_entry, build_context,
                    default_park_time, parse_clock, plain_text, process_answer,
                    ready_to_ask, rename_task, snippet)
+from claude_writer import ClaudeSettings, ClaudeWriter
 from idle import idle_seconds
 
 FONT = "TkDefaultFont"
@@ -202,6 +203,7 @@ class App:
         self.root = tk.Tk()
         self.root.withdraw()
         self.busy = False
+        self.writer = ClaudeWriter(cfg, state, ClaudeSettings.from_raw(cfg.claude), doubts)
 
     # -- recording a thought ------------------------------------------------
     def record_doubt(self, res: dict) -> str:
@@ -225,20 +227,27 @@ class App:
         return f"On my mind: “{d['text']}”" + (f" · {desc}" if desc else " · noted")
 
     # -- a scheduled (or on-demand) question ----------------------------------
-    def ask(self, kind: str, on_close=None) -> None:
+    def ask(self, kind: str, on_close=None, prepared: dict | None = None) -> None:
         self.busy = True
         now = datetime.now()
         rng = random.Random()
         ctx, meta = build_context(self.cfg, now, rng, self.doubts, self.state.returning())
-        message, template = prompts.compose(kind, ctx, rng, self.state.data["recent"])
+        notes: list[str] = []
+        if prepared:  # written ahead by Claude (claude_writer.py)
+            message, template, meta = prepared["message"], prepared["template"], prepared["meta"]
+        else:
+            message, template = prompts.compose(kind, ctx, rng, self.state.data["recent"])
         card = Card(self, f"{self.cfg.boss} · {KIND_LABEL[kind]}")
         pairs: list[tuple[str, str]] = []
-        notes: list[str] = []
         queue: list[tuple[str, str]] = []
         draft = {"text": ""}
 
         def finish(status: str) -> None:
             self.state.remember(template)
+            if status == "answered":  # the next prepared question is now out of date
+                self.state.data["last_answer_at"] = datetime.now().isoformat(timespec="seconds")
+            if prepared:
+                notes.insert(0, "Question written by Claude")
             if pairs or notes:
                 append_entry(self.cfg, now, kind, pairs, notes)
             card.close()
@@ -268,6 +277,9 @@ class App:
         def snooze() -> None:
             if notes:  # thoughts noted before snoozing are kept
                 append_entry(self.cfg, now, "mind", [], notes)
+            if prepared:  # keep Claude's question for when the snooze ends
+                self.writer.data["prepared"] = prepared
+                self.state.save()
             card.close()
             self.busy = False
             if on_close:
@@ -397,6 +409,7 @@ class App:
         schedule = self.state.today(now)
         if self.state.paused(now):
             return
+        self.writer.ensure(schedule, now)
         d = self.doubts.due_parked(now)
         if d:
             self.parked(d)
@@ -434,4 +447,4 @@ class App:
                 self.state.set_last(status)
             self.state.save()
 
-        self.ask(item["kind"], closed)
+        self.ask(item["kind"], closed, self.writer.take(schedule, item))

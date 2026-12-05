@@ -25,6 +25,52 @@ differently next time.
 
 ---
 
+## T-11: Explore how Claude might write the prompts (2026-12-05)
+
+**What changed:**
+- New `claude_writer.py`. After each answer, it runs `claude -p` in the background to write the next scheduled question, and stores it in the state file.
+- `ui.py` uses the stored question when that prompt fires, if it's still current. Otherwise it uses a template.
+- One Claude session per day: `--session-id` on the first call, `--resume` after that.
+- New `[claude]` section in `config.toml`, off by default.
+- New command: `buddy.py claude [kind]`.
+- 5 new tests in `tests/test_claude_writer.py`.
+
+**How I approached it:**
+- Compared five designs in chat: live at popup time, written ahead, Claude writes templates, Claude rewords templates, Claude makes the follow-up calls. Recommended "written ahead".
+- Tristan chose to run it through the Claude Code CLI so it uses his plan, and asked about keeping one conversation going.
+- Before writing code, I checked the CLI's `--help` and made two real calls: one to see the JSON shape (`structured_output`), and one to confirm `--resume` keeps history.
+
+**Decisions:**
+- **Written ahead, not live.** Your context only changes when you answer, so a question written just after an answer is still current hours later. The popup never waits; a call took 3.5–5 s.
+- **Polled from the tick loop.** `subprocess.Popen`, checked on each 20 s tick, rather than threads. Tk isn't thread-safe and the tick already exists.
+- **Staleness check.** A prepared question is used only if it was written after the last answer (`last_answer_at`) and for the same schedule slot. A snoozed prompt puts its question back.
+- **One conversation per day, not per week.** Within a day the history is small and helps Sam follow a thread. A week would grow, get auto-compacted, and one broken session would spoil every later question. The journal stays the long-term memory: each new day's session starts with the week so far.
+- **A plain writer.** `--tools ""`, `--strict-mcp-config`, `--disable-slash-commands`, `--setting-sources ""`, and Sam's own `--system-prompt`. It runs in `.sam-claude/` so it can't act on anything and stays out of the project's Claude Code history.
+- **Not `--bare`.** It may skip the saved login.
+- **Structured reply.** Opener, question and "about" through `--json-schema`. "about" names the offered task or worry the question asks about. It becomes a synthetic template (`claude:{task} …`), so the existing `process_answer` still ticks tasks, rewords avoid-tasks and logs reality checks. No changes there.
+- **Same checks as the templates.** A reply is rejected if it's empty, too long, asks more than two questions, or uses controlling words. Then the template is used.
+- **Privacy default.** `mind`/`parked` entries and "On my mind" notes are filtered out unless `share_doubts = true`.
+- **A/B built in.** Each schedule slot is assigned to Claude or a template once (`ab_split`), and Claude's entries are labelled in the journal, so T-05 can compare.
+
+**Checked:**
+- 18 tests pass.
+- Real calls on the plan: `buddy.py claude start/checkin/wrapup` against the real journal produced on-rule questions quoting earlier answers.
+- In a scratch copy: write ahead, answer, write again. The second call resumed the same session, sent only the new entry, and asked about "openpyxl" and the date columns from the answer.
+- *Not verified:* a full day in the running app with real popups; behaviour when logged out; the 90 s timeout path.
+
+**Reflection:**
+- Making real CLI calls first paid off. The output shape (`structured_output`, not `result`) and the flags (`--setting-sources ""`, `--tools ""`) came from the tool itself, not from memory.
+- Two snooze bugs were caught while wiring it in, before the tests: the "written by Claude" note was being logged as a stray entry, and the prepared question was lost. Thinking through each exit path of `ask()` is worth doing every time.
+- Claude sometimes guesses the time of day ("Lunch is probably over") from the scheduled time. Harmless, but the prompt could say "don't guess what they've been doing" if it grates.
+- Fixing the A/B split per schedule slot makes the comparison fair, but needs a couple of weeks of data before it means anything.
+
+**Follow-ups:**
+- T-05 (run the A/B, then decide).
+- T-12 (Claude makes the follow-up calls).
+- A small report of skips and snoozes by writer would make T-05 easy (overlaps T-07).
+
+---
+
 ## T-04: Time mid-day prompts to natural breaks (2026-12-05)
 
 **What changed:**

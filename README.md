@@ -59,6 +59,7 @@ python3 buddy.py mind             # note a nagging thought (bind this to a hotke
 python3 buddy.py schedule         # today's random times, plus parked thoughts
 python3 buddy.py                  # run (leave it running all day)
 python3 buddy.py pause 2h         # or: pause today / pause 45m;  resume
+python3 buddy.py claude checkin   # have Claude write one question now (needs the claude CLI)
 ```
 
 Edit `config.toml` first. Set your name, the colleague's name, who they report to (`stakeholder`), the project, your working hours, and the windows.
@@ -119,6 +120,17 @@ Exec=python3 /home/YOU/standup-buddy/buddy.py
 
 Most of these effects are small to moderate, and several come from lab studies. Treat the app as an experiment on yourself: if a kind of prompt doesn't help, change its window or remove it.
 
+### Optional: Claude writes the questions
+
+Set `enabled = true` under `[claude]` in `config.toml`. Sam's questions then come from the Claude Code CLI (`claude -p`), using your own Claude plan; no API key is needed.
+
+- **Written ahead.** Right after you answer, the question for the next prompt is written in the background and kept in `.buddy-state.json`. The popup never waits on Claude.
+- **One conversation per day.** The first call of the day starts a session with the week so far from the journal. Later calls resume it and send only new entries, so Sam can follow a thread through the day.
+- **Same rules as the templates.** One short question, no "should/must", ask for a when and a first step. A reply that breaks these rules, a timeout, or a missing `claude` command means the usual template is used.
+- **A built-in comparison.** `ab_split = 0.5` has Claude write half the prompts. Journal entries it wrote are marked "Question written by Claude", so you can compare.
+- **Privacy.** Your journal answers and tasks are sent to Claude. Nagging thoughts (`doubts.md`, "mind" answers) are only sent with `share_doubts = true`.
+- **Kept separate.** The CLI runs in `.sam-claude/` with no tools, MCP servers or settings files, so it can only write text and its sessions stay out of your normal Claude Code history.
+
 ## Customising
 
 - **Questions:** add lines to the `QUESTIONS`, `FOLLOWUPS`, `OPENERS` and `STAKES` lists in `prompts.py`. A template whose placeholder has no value yet is skipped.
@@ -128,7 +140,6 @@ Most of these effects are small to moderate, and several come from lab studies. 
 
 The task list lives in [docs/PRD.md](docs/PRD.md), and finished tasks are written up in [docs/progress.md](docs/progress.md).
 
-- Optional LLM mode: Claude writes each question from your week's journal, with the templates as an offline fallback.
 - A Friday weekly review that reads the week's file and `doubts.md` back to you.
 - Smarter break detection: app switches or the end of a meeting, not just a pause in input.
 - Track skip and snooze rates, and send fewer prompts when they rise.
