@@ -38,9 +38,19 @@ class Card:
         self.body.pack(fill="both", expand=True, padx=14, pady=10)
         self.box: tk.Text | None = None
         self._placed = False
+        # The title-bar close button does what Escape does in the current stage
+        # (snooze, skip, park again, cancel). Without this the window just
+        # vanished, its callbacks never ran and the app stayed busy for good.
+        self._dismiss = None
+        self.win.protocol("WM_DELETE_WINDOW", self._close_button)
+
+    def _close_button(self) -> None:
+        if self._dismiss:   # none while waiting on Claude: that only takes seconds
+            self._dismiss()
 
     # -- helpers ----------------------------------------------------------
     def clear(self) -> None:
+        self._dismiss = None
         for w in self.body.winfo_children():
             w.destroy()
         for seq in ("<Control-Return>", "<Command-Return>", "<Escape>"):
@@ -107,6 +117,7 @@ class Card:
         self._bind_primary(buttons[0][1])
         if on_escape:
             self.win.bind("<Escape>", lambda _e: on_escape())
+        self._dismiss = on_escape
         self._show()
         self.box.focus_set()
 
@@ -207,6 +218,7 @@ class Card:
         tk.Button(row, text="Cancel", command=lambda: on_done(None)).pack(side="right", padx=6)
         self._bind_primary(save)
         self.win.bind("<Escape>", lambda _e: on_done(None))
+        self._dismiss = lambda: on_done(None)
         self._show()
         thought.focus_set()
 
