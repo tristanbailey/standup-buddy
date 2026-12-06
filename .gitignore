@@ -4,6 +4,7 @@ journal/
 doubts.md
 __pycache__/
 .sam-claude/
+tasks.md
 personal.md
 .buddy-history.jsonl
 .buddy-commands.jsonl

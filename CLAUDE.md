@@ -35,4 +35,4 @@ Tests (`tests/test_buddy.py`) copy the real `config.toml` into a temp dir and pa
 ## Conventions
 
 - Prompt wording follows the evidence-based principles in `docs/PRD.md` and `docs/standup-buddy-research.md`. Avoid "must/should" and guilt. Plans should ask *when* and *what first*. Wording varies, and the last 15 templates aren't repeated.
-- Generated user data is git-ignored: `journal/`, `.buddy-state.json`, `.doubts.json` and `doubts.md`. Don't commit it.
+- Generated user data is git-ignored: `journal/`, `tasks.md`, `personal.md`, `.buddy-state.json`, `.doubts.json` and `doubts.md`. Don't commit it. The app creates the task lists when they're missing (`ensure_tasks_file`).

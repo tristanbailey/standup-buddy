@@ -28,7 +28,7 @@ No dependencies: Python 3.11+ with tkinter. Two optional extras: the `claude` CL
 | **Prompts** (`prompts.py`) | Each prompt is an optional opener, a question, and an optional line about who needs your part. Templates use `[a\|b\|c]` choices, so each kind has hundreds of phrasings. The last 15 questions used aren't asked again. |
 | **Memory** | Sam refers back to what you said earlier today, open tasks, and the day's worries. |
 | **Follow-ups** | A plan with no time in it gets a second question: "When will you start, and what's the first step?" A "not yet" answer gets "What got in the way?", then "If that happens again, what will you do?" At most one round of follow-ups per prompt. |
-| **Tasks** (`tasks.md`) | An optional `- [ ]` checklist. Start a line of any answer with `+` to add a task. "Need to / don't forget to / should" is stripped automatically. Tasks about avoiding something ("Stop checking Slack") get a question: what will you do instead? |
+| **Tasks** (`tasks.md`) | An optional `- [ ]` checklist, created on first run and kept out of git. Start a line of any answer with `+` to add a task. "Need to / don't forget to / should" is stripped automatically. Tasks about avoiding something ("Stop checking Slack") get a question: what will you do instead? |
 | **On my mind** (`doubts.md`) | Start a line with `?`, press **On my mind…**, answer a `mind` question, or run `python buddy.py mind`. Then pick how to handle the thought (see below). |
 | **Journal** | `journal/2026-W49.md`: a heading for each day and one entry per prompt. Each entry holds Sam's questions, your answers, and notes such as tasks added or reworded and thoughts parked. |
 

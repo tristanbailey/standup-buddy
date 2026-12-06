@@ -667,11 +667,23 @@ def rename_task(cfg: Config, task: str, new: str) -> bool:
     return _edit_task(cfg, task, lambda m: f"{m.group(1)} {m.group(3)}{new}")
 
 
+def ensure_tasks_file(cfg: Config) -> None:
+    """Create the task list (tasks.md, or personal.md at weekends) if it
+    isn't there. It's personal data, so it isn't in git."""
+    if cfg.tasks_file.exists():
+        return
+    title = "Personal tasks" if cfg.mode == "weekend" else "Tasks"
+    cfg.tasks_file.write_text(
+        f"# {title}\n\n"
+        "Sam will ask about open items. Tick them yourself, or answer \"yes/done\" when asked.\n"
+        "Start any line of an answer with + to add a task here.\n\n", encoding="utf-8")
+
+
 def add_tasks(cfg: Config, items: list[str]) -> None:
     if not items:
         return
-    existing = cfg.tasks_file.read_text(encoding="utf-8") if cfg.tasks_file.exists() else \
-        ("# Personal tasks\n" if cfg.mode == "weekend" else "# Tasks\n")
+    ensure_tasks_file(cfg)
+    existing = cfg.tasks_file.read_text(encoding="utf-8")
     existing = existing.rstrip("\n") + "\n" + "".join(f"- [ ] {t}\n" for t in items)
     cfg.tasks_file.write_text(existing, encoding="utf-8")
 
@@ -902,6 +914,7 @@ def main(argv: list[str] | None = None) -> None:
         print("Resumed.")
     else:
         from ui import App  # tkinter is only needed for the popup commands
+        ensure_tasks_file(cfg)
         app = App(cfg, state, doubts)
         if args.cmd == "ask":
             app.ask(args.kind, on_close=lambda _s: app.root.quit())

@@ -110,6 +110,18 @@ class BuddyTest(unittest.TestCase):
         self.assertEqual(buddy.next_checkin(sched, now), "No more check-ins today")
         self.assertEqual(buddy.next_checkin([], now), "No check-ins today")
 
+    def test_tasks_file_created_when_missing(self):
+        we = self.cfg.for_day(datetime(2026, 12, 5).date())
+        self.assertFalse(we.tasks_file.exists())
+        self.assertEqual(buddy.open_tasks(we), [])
+        buddy.add_tasks(we, ["Fix the bike"])
+        text = we.tasks_file.read_text()
+        self.assertTrue(text.startswith("# Personal tasks"))
+        self.assertIn("Start any line of an answer with +", text)
+        self.assertEqual(buddy.open_tasks(we), ["Fix the bike"])
+        buddy.ensure_tasks_file(we)  # leaves an existing list alone
+        self.assertEqual(buddy.open_tasks(we), ["Fix the bike"])
+
     def test_week_summary(self):
         d = Doubts(self.cfg.doubts_file)
         mon, wed, fri = datetime(2026, 11, 30, 9), datetime(2026, 12, 2, 9), datetime(2026, 12, 4, 17)
