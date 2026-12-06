@@ -94,6 +94,16 @@ class Doubts:
         self.get(did)["park_fired"] = True
         self.save()
 
+    def rearm(self) -> int:
+        """Parked thoughts that came back but were never answered (the app
+        quit, or the popup was lost) come back again. Returns how many."""
+        stuck = [d for d in self.open() if d["mode"] == "park" and d["park_fired"]]
+        for d in stuck:
+            d["park_fired"] = False
+        if stuck:
+            self.save()
+        return len(stuck)
+
     def rated_to_check(self) -> list[dict]:
         return [d for d in self.open() if d["mode"] == "rate" and d["likely"] is not None]
 

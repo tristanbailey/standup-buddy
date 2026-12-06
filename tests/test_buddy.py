@@ -288,6 +288,12 @@ class BuddyTest(unittest.TestCase):
         self.assertEqual(d.due_parked(datetime(2026, 12, 4, 12, 1))["id"], b["id"])
         d.mark_fired(b["id"])
         self.assertIsNone(d.due_parked(datetime(2026, 12, 4, 12, 1)))
+        # never answered (app quit mid-popup): it comes back on the next start
+        self.assertEqual(Doubts(self.dir / "doubts.md").rearm(), 1)
+        d = Doubts(self.dir / "doubts.md")
+        self.assertEqual(d.due_parked(datetime(2026, 12, 4, 12, 1))["id"], b["id"])
+        self.assertEqual(d.rearm(), 0)
+        d.mark_fired(b["id"])
         self.assertEqual([x["id"] for x in d.rated_to_check()], [a["id"]])
         # reality check at end of day via a review answer
         o = buddy.process_answer(self.cfg, d, "review", "{rated_doubt} {likely}", {"rated_doubt": a["id"]},

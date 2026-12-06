@@ -226,6 +226,7 @@ class Card:
 class App:
     def __init__(self, cfg: Config, state: State, doubts: Doubts):
         self.base_cfg, self.state, self.doubts = cfg, state, doubts
+        doubts.rearm()  # a parked thought left unanswered last run comes back
         self.root = tk.Tk()
         self.root.withdraw()
         self.busy = False
