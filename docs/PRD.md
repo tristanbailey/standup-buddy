@@ -77,6 +77,7 @@ Each one comes from the evidence in [standup-buddy-research.md](standup-buddy-re
 ### Weekend
 
 - R14. Weekend days use their own profile: hours, windows, a personal task list, and a friend's tone that never mentions work. It can be switched off.
+  - Thoughts are not split by mode: one `doubts.md` covers the whole week, weekdays and weekend. A worry doesn't keep office hours, and a thought parked on Sunday until Monday morning still comes back. So the week's thoughts appear in both the work and the weekend summary, on purpose. Tasks stay separate (`tasks.md` vs `personal.md`).
 
 ## Tasks
 
