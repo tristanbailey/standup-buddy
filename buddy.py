@@ -612,9 +612,14 @@ def week_summary(cfg: Config, doubts: Doubts | None, d: date) -> str:
     if doubts:
         week = [x for x in doubts.items if x["created"][:10] >= monday.isoformat()]
         if week:
-            settled = sum(x["status"] in ("done", "let go") for x in week)
+            # Only parked thoughts get closed (Sorted / Let it go); notes and
+            # counts have nothing to close, so they aren't "unsorted".
+            parked = [x for x in week if x["mode"] == "park"]
             checked = [x for x in week if x["happened"] is not None]
-            bit = f"\u2022 {len(week)} thought{'s' if len(week) != 1 else ''} noted, {settled} sorted or let go"
+            bit = f"\u2022 {len(week)} thought{'s' if len(week) != 1 else ''} noted"
+            if parked:
+                settled = sum(x["status"] in ("done", "let go") for x in parked)
+                bit += f"; {settled} of {len(parked)} parked sorted or let go"
             if checked:
                 bit += f"; {sum(bool(x['happened']) for x in checked)} of {len(checked)} rated worries came true"
             lines.append(bit)
