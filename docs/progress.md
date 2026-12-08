@@ -44,6 +44,13 @@ differently next time.
 - **Uses today's list**: `tasks.md` on work days, `personal.md` at weekends, created if missing (`ensure_tasks_file`).
 - **Long lists scroll**: first a `Text` holding 16 rows, which turned out shorter than it looked, since a checkbox is taller than a text line; replaced by the canvas above.
 - **Not logged as a check-in**, like the summary.
+- *After a `/code-review` of the revision, seven fixes:*
+  - **The summary and task cards no longer hold `busy`.** Once the task card stayed open after Save, a forgotten card blocked every check-in, which then went stale and counted as missed (pushing easing-off). They're now "side cards" in `App.side_cards`: one of each, a second click brings it to the front, and check-ins pop up beside them.
+  - **Mouse wheel scaled for Tk 9** (`ui.wheel_units`): this Mac runs Tk 9.1, which sends 120 per notch on every platform, so the raw delta jumped the whole list. Bound only on the list, so scrolling the add box leaves it alone; X11 buttons 4/5 too.
+  - **Nothing saved is said, and the text kept** ("Already on the list").
+  - **Pasted markup dropped** (`- [ ] `, `* `, `•`), and only one leading + removed, so "++1 on Jo's PR" keeps its "+1".
+  - **Tick and re-add in one save** carries a task forward instead of being dropped as a duplicate.
+  - **Today's settings re-read on each draw and save**, so a card left open into Saturday writes to `personal.md`.
 
 **Checked:**
 - New unit test: ticking a real task and ignoring a missing one, adding one while dropping a blank, the journal note feeding the week summary, and that "nothing changed" writes nothing.

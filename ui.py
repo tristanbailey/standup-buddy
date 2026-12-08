@@ -12,7 +12,7 @@ import tkinter as tk
 from datetime import datetime, timedelta
 
 import prompts
-from buddy import (KIND_LABEL, current_summary, new_task_lines, open_file, open_tasks, update_tasks, week_summary, Config, Doubts, State, append_entry, build_context,
+from buddy import (KIND_LABEL, TASK_PREFIX_RE, current_summary, new_task_lines, open_file, open_tasks, update_tasks, week_summary, Config, Doubts, State, append_entry, build_context,
                    add_tasks, default_park_time, log_event, parse_clock, plain_text, process_answer,
                    ready_to_ask, rename_task, snippet)
 from claude_writer import ClaudeSettings, ClaudeWriter
@@ -24,6 +24,17 @@ from buddy import BreakSignals, cancel_rest_of_day, ensure_tasks_file, next_chec
 from idle import frontmost_app, idle_seconds
 
 FONT = "TkDefaultFont"
+
+
+def wheel_units(delta: int, tk_version: float = tk.TkVersion, platform: str = sys.platform) -> int:
+    """Lines to scroll for one <MouseWheel> event. Tk 8.6 on macOS sends
+    small raw deltas; Windows, and every platform from Tk 8.7 (TIP 474),
+    send multiples of 120 per notch. At least one line, in the right direction."""
+    if delta == 0:
+        return 0
+    raw = platform == "darwin" and tk_version < 8.7
+    step = -delta if raw else -round(delta / 120)
+    return step or (-1 if delta > 0 else 1)
 
 
 class Card:
@@ -53,7 +64,7 @@ class Card:
         self._dismiss = None
         for w in self.body.winfo_children():
             w.destroy()
-        for seq in ("<Control-Return>", "<Command-Return>", "<Escape>", "<MouseWheel>"):
+        for seq in ("<Control-Return>", "<Command-Return>", "<Escape>"):
             try:
                 self.win.unbind(seq)
             except tk.TclError:
@@ -143,14 +154,15 @@ class Card:
 
     # -- the task list, to tick off and add to ----------------------------
     def task_list(self, title: str, tasks: list[str], on_save, on_open, on_close,
-                  saved: str = "") -> None:
+                  saved: str = "", prefill: str = "", saved_ok: bool = True) -> None:
         """on_save(ticked, text): the ticked tasks and the add box's text.
         The card stays open after Save (redrawn by the caller) until Close."""
         self.clear()
         bg = self.win.cget("bg")
         tk.Label(self.body, text=title, font=(FONT, 13), anchor="w").pack(fill="x")
         if saved:
-            tk.Label(self.body, text=saved, fg="#2a7a2a", anchor="w").pack(fill="x")
+            tk.Label(self.body, text=saved, fg="#2a7a2a" if saved_ok else "#a06000",
+                     wraplength=600, justify="left", anchor="w").pack(fill="x")
         checks: list[tuple[str, tk.IntVar]] = []
         if tasks:
             # A scrolling list: a canvas holding a frame of checkboxes, as tall
@@ -174,10 +186,14 @@ class Card:
                 canvas.config(yscrollcommand=bar.set)
                 bar.pack(side="right", fill="y")
 
-                def wheel(e) -> None:
-                    step = -e.delta if sys.platform == "darwin" else -e.delta // 120
-                    canvas.yview_scroll(step, "units")
-                self.win.bind("<MouseWheel>", wheel)
+                def wheel(e) -> str:
+                    canvas.yview_scroll(wheel_units(e.delta), "units")
+                    return "break"
+                # Only over the list, so scrolling the add box doesn't move it.
+                for w in (canvas, inner, *inner.winfo_children()):
+                    w.bind("<MouseWheel>", wheel)
+                    w.bind("<Button-4>", lambda _e: canvas.yview_scroll(-1, "units"))  # X11, Tk 8.6
+                    w.bind("<Button-5>", lambda _e: canvas.yview_scroll(1, "units"))
             canvas.pack(side="left", fill="both", expand=True)
         else:
             tk.Label(self.body, text="Nothing open. Add some below.", fg="#666",
@@ -187,6 +203,8 @@ class Card:
         self.box = tk.Text(self.body, width=62, height=4, wrap="word", font=(FONT, 12),
                            relief="solid", borderwidth=1)
         self.box.pack(fill="x", pady=(2, 0))
+        if prefill:
+            self.box.insert("1.0", prefill)
         tk.Label(self.body, text="Ctrl/\u2318+Enter to save  \u00b7  a leading + is fine, like in answers",
                  fg="#888", font=(FONT, 9), anchor="w").pack(fill="x", pady=(4, 0))
 
@@ -317,6 +335,7 @@ class App:
         self.signals = BreakSignals(cfg)
         self.strip: StatusStrip | None = None
         self.tray: subprocess.Popen | None = None
+        self.side_cards: dict[str, Card] = {}   # summary / tasks cards that don't block check-ins
 
     @property
     def cfg(self) -> Config:
@@ -507,37 +526,68 @@ class App:
     # -- quick capture: python buddy.py mind ----------------------------------
     # -- "Show summary": today, then the week so far (read-only) --------------
     def show_summary(self) -> None:
-        if self.busy:
+        """Read-only, so it doesn't hold `busy`: check-ins still come while
+        it's open. Only one at a time; asking again brings it to the front."""
+        if self._raise("summary"):
             return
-        self.busy = True
         card = Card(self, f"{self.cfg.boss} \u00b7 summary")
+        self.side_cards["summary"] = card
 
         def close() -> None:
+            self.side_cards.pop("summary", None)
             card.close()
-            self.busy = False
         card.info(current_summary(self.cfg, self.doubts, datetime.now().date()), close)
 
     # -- "Show tasks": tick off and add; stays open until Close --------------
     def show_tasks(self) -> None:
-        if self.busy:
+        """Stays open until Close, so like the summary it doesn't hold `busy`
+        (a forgotten card would otherwise block every check-in). Today's
+        settings are read on each draw and save, so a card left open past
+        midnight into the weekend moves to personal.md."""
+        if self._raise("tasks"):
             return
-        self.busy = True
-        cfg = self.cfg   # tasks.md, or personal.md at weekends
-        ensure_tasks_file(cfg)
-        card = Card(self, f"{cfg.boss} \u00b7 tasks")
+        ensure_tasks_file(self.cfg)
+        card = Card(self, f"{self.cfg.boss} \u00b7 tasks")
+        self.side_cards["tasks"] = card
 
         def close() -> None:
+            self.side_cards.pop("tasks", None)
             card.close()
-            self.busy = False
 
         def save(ticked: list[str], text: str) -> None:
-            notes = update_tasks(cfg, datetime.now(), ticked, new_task_lines(cfg, text))
-            draw("Saved: " + "; ".join(notes) if notes else "")
+            cfg = self.cfg
+            ensure_tasks_file(cfg)
+            new = new_task_lines(cfg, text, ticked)
+            notes = update_tasks(cfg, datetime.now(), ticked, new)
+            typed = [l for l in text.splitlines() if TASK_PREFIX_RE.sub("", l.strip(), count=1).strip()]
+            if typed and not new:   # every line was already on the list
+                msg = "Already on the list, so nothing added." if not notes else \
+                    "Saved: " + "; ".join(notes) + ". The rest was already on the list."
+                draw(msg, prefill=text if not notes else "", ok=bool(notes))
+            elif notes:
+                draw("Saved: " + "; ".join(notes))
+            else:
+                draw("Nothing to save: tick a task or type one.", ok=False)
 
-        def draw(saved: str = "") -> None:
+        def draw(saved: str = "", prefill: str = "", ok: bool = True) -> None:
+            cfg = self.cfg
             card.task_list(f"Open tasks in {cfg.tasks_file.name}  \u00b7  tick what's done",
-                           open_tasks(cfg), save, lambda: open_file(cfg.tasks_file), close, saved)
+                           open_tasks(cfg), save, lambda: open_file(cfg.tasks_file), close,
+                           saved, prefill, ok)
         draw()
+
+    def _raise(self, name: str) -> bool:
+        card = self.side_cards.get(name)
+        if card is None:
+            return False
+        try:
+            card.win.deiconify()
+            card.win.lift()
+            card.win.focus_force()
+            return True
+        except tk.TclError:   # closed some other way
+            self.side_cards.pop(name, None)
+            return False
 
     def mind(self, on_close=None) -> None:
         self.busy = True

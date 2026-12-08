@@ -47,6 +47,23 @@ class BuddyTest(unittest.TestCase):
     def test_new_task_lines_from_the_task_box(self):
         text = "+ need to call Jo\nBook dentist\n\n+   \nDraft proposal\nbook dentist\n"
         self.assertEqual(buddy.new_task_lines(self.cfg, text), ["Call Jo", "Book dentist"])
+        # pasted markup is dropped; only one leading + is
+        pasted = "- [ ] Email Sam\n* Fix bike\n+ - [x] Water plants\n+1 on Jo's PR"
+        self.assertEqual(buddy.new_task_lines(self.cfg, pasted),
+                         ["Email Sam", "Fix bike", "Water plants", "1 on Jo's PR"])
+        self.assertEqual(buddy.new_task_lines(self.cfg, "++1 on Jo's PR"), ["+1 on Jo's PR"])
+        # ticked in the same save, so it can be carried forward
+        self.assertEqual(buddy.new_task_lines(self.cfg, "Draft proposal", ["Draft proposal"]),
+                         ["Draft proposal"])
+
+    def test_wheel_units(self):
+        import ui
+        self.assertEqual(ui.wheel_units(120, 9.1, "darwin"), -1)
+        self.assertEqual(ui.wheel_units(-240, 9.1, "darwin"), 2)
+        self.assertEqual(ui.wheel_units(3, 8.6, "darwin"), -3)
+        self.assertEqual(ui.wheel_units(-120, 8.6, "win32"), 1)
+        self.assertEqual(ui.wheel_units(30, 9.1, "linux"), -1)   # small trackpad deltas still move
+        self.assertEqual(ui.wheel_units(0, 9.1, "darwin"), 0)
 
     def test_schedule_respects_windows_and_gap(self):
         for seed in range(50):

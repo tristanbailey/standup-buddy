@@ -727,14 +727,20 @@ def update_tasks(cfg: Config, now: datetime, ticked: list[str], new: list[str]) 
     return notes
 
 
-def new_task_lines(cfg: Config, text: str) -> list[str]:
+TASK_PREFIX_RE = re.compile(r"^\+?\s*(?:[-*\u2022]\s+)?(?:\[[ xX]?\]\s*)?")
+
+
+def new_task_lines(cfg: Config, text: str, ticked: list[str] = ()) -> list[str]:
     """Tasks typed into the "Show tasks" box: one per line, with or without
     the leading + used in answers, reworded the same way ("need to call Jo"
-    becomes "Call Jo"). Lines already on the open list are left out."""
-    have = {t.lower() for t in open_tasks(cfg)}
+    becomes "Call Jo"). List markup pasted from the file ("- [ ] ") is
+    dropped. Lines already on the open list are left out, except tasks
+    being ticked off in the same save, which can be carried forward."""
+    gone = {t.lower() for t in ticked}
+    have = {t.lower() for t in open_tasks(cfg)} - gone
     out = []
     for line in text.splitlines():
-        item = line.strip().lstrip("+").strip()
+        item = TASK_PREFIX_RE.sub("", line.strip(), count=1).strip()
         if not item:
             continue
         clean, _still_neg = prompts.positive(item)
