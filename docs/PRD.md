@@ -104,4 +104,6 @@ Format: `- [ ] T-NN: what it is (requirement IDs)`
 
 ### To do
 
+- [ ] T-14: "Show summary" in the menu-bar and strip menus: a read-only card with today's plan and answers, then the week so far (`week_summary`), for the current mode (R3, R9)
+- [ ] T-15: "Show tasks" in the menu-bar and strip menus: a card listing open tasks from today's list (`tasks.md`, or `personal.md` at weekends) where you can tick items, add one, or open the file (R3, R10)
 - [ ] T-05: Optional LLM mode: run the T-11 prototype with `ab_split = 0.5` for two weeks, compare skips, snoozes and plans-with-a-when against templates, then keep, tune or drop it (R6, R13)
