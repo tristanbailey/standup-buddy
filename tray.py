@@ -29,7 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from buddy import next_checkin, send_command  # noqa: E402  (no tkinter in buddy)
 
 REFRESH_SECONDS = 5   # re-read the state file this often
-MENU = [("Ask me now", "ask_now"), ("On my mind…", "mind"), None,
+MENU = [("Ask me now", "ask_now"), ("On my mind…", "mind"), ("Show summary", "summary"), None,
         ("Pause 1 hour", "pause60"), ("Resume", "resume"), ("Done for today", "done")]
 
 

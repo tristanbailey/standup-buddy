@@ -25,6 +25,35 @@ differently next time.
 
 ---
 
+## T-14: "Show summary" in the menus (2026-12-08)
+
+**What changed:**
+- `buddy.current_summary(cfg, doubts, d)`: today first (the start-of-day plan, then each answer with its time and kind), then the existing `week_summary` below it.
+- `buddy.day_answers` returns `(time, kind, answer)`; `todays_answers` is now a thin wrapper over it, so the week summary and the Claude writer are unchanged.
+- `Card.info`: a read-only card (a disabled `Text`, so it can still be selected and copied) with one Close button; Enter, Escape and the title-bar button all close it.
+- "Show summary" in the tray menu (new `summary` command) and the strip menu, both calling `App.show_summary`.
+
+**How I approached it:**
+- Tristan asked for today, then the week so far, read-only. The week half already existed for the Friday review, so the work was the "today" half and a card that isn't a question.
+- The journal already has each entry's time in its `### HH:MM · kind` heading, but `todays_answers` threw it away. I widened the parser rather than writing a second one, so there's still one place that reads entries.
+
+**Decisions:**
+- **Ignored while another popup is open**, the same as "On my mind…" from the strip. Queuing it would pop a summary up minutes after you asked, which feels random.
+- **Not logged as a check-in**: it's something you ask for, so it stays out of the history that drives easing off and `stats`.
+- **Answers are clipped** (160 chars for the plan, 120 for others), so a long wrap-up doesn't turn the card into a wall; the journal has the full text.
+- **Uses today's profile** (`App.cfg`), so at weekends it shows the weekend journal days and "Your weekend so far".
+
+**Checked:**
+- New unit test: plan, a timed answer, a skipped entry left out, the empty-day line, and that the week summary follows.
+- Printed the real summary from this week's journal: today's entries, then the week block.
+- Restarted the background app and sent `summary` the way the tray does: the app took the command and the log has no errors. I couldn't see the screen, so the card's look was left for Tristan to check.
+
+**Reflection:** reusing `week_summary` made this small. Splitting "today" from "this week" in the text with a blank line keeps it easy to scan.
+
+**Follow-ups:** T-15 (task list) adds the second menu item; T-16 (task triage) is added to the PRD.
+
+---
+
 ## T-13: Menu-bar / tray icon as an optional extra (2026-12-05)
 
 **What changed:**

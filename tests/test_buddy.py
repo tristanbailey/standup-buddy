@@ -17,6 +17,24 @@ class BuddyTest(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.dir)
 
+    def test_current_summary_shows_today_then_the_week(self):
+        d = datetime(2026, 12, 3)  # Thursday
+        buddy.append_entry(self.cfg, d.replace(hour=9, minute=5), "start",
+                           [("What first?", "Draft the proposal at 10")])
+        buddy.append_entry(self.cfg, d.replace(hour=11, minute=40), "checkin",
+                           [("How's it going?", "Halfway through")])
+        buddy.append_entry(self.cfg, d.replace(hour=14), "progress", [("Done?", "_(skipped)_")])
+        text = buddy.current_summary(self.cfg, None, d.date())
+        today, week = text.split("\n\n", 1)
+        self.assertTrue(today.startswith("Today, Thu 3 Dec:"))
+        self.assertIn("Plan: \u201cDraft the proposal at 10\u201d", today)
+        self.assertIn("11:40 check-in: \u201cHalfway through\u201d", today)
+        self.assertNotIn("skipped", today)
+        self.assertTrue(week.startswith("Your week so far:"))
+        empty = buddy.current_summary(self.cfg, None, datetime(2026, 12, 2).date())
+        self.assertIn("Nothing answered yet today.", empty)
+        self.assertIn("summary", buddy.COMMANDS)
+
     def test_schedule_respects_windows_and_gap(self):
         for seed in range(50):
             day = datetime(2026, 12, 4).date()  # Friday

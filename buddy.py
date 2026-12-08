@@ -297,7 +297,7 @@ def next_checkin(schedule: list[dict], now: datetime, paused_until: str | None =
     return f"Next: {KIND_LABEL[nxt['kind']]} {when}{extra}"
 
 
-COMMANDS = ("ask_now", "mind", "pause60", "resume", "done")
+COMMANDS = ("ask_now", "mind", "summary", "pause60", "resume", "done")
 
 
 def send_command(path: Path, cmd: str) -> None:
@@ -558,8 +558,8 @@ def day_section(cfg: Config, d: date) -> str:
     return section if nxt < 0 else section[:nxt]
 
 
-def todays_answers(cfg: Config, d: date) -> list[tuple[str, str]]:
-    """[(kind, first answer), ...] for that day, oldest first, skips excluded."""
+def day_answers(cfg: Config, d: date) -> list[tuple[str, str, str]]:
+    """[(time, kind, first answer), ...] for that day, oldest first, skips excluded."""
     section = day_section(cfg, d)
     if not section:
         return []
@@ -567,14 +567,35 @@ def todays_answers(cfg: Config, d: date) -> list[tuple[str, str]]:
     parts = ENTRY_RE.split(section)
     # parts = [preamble, time, kind, body, time, kind, body, ...]
     for i in range(1, len(parts) - 2, 3):
-        kind, body = parts[i + 1], parts[i + 2]
+        at, kind, body = parts[i], parts[i + 1], parts[i + 2]
         # first answer = the lines between the first question and the next one
         chunks = re.split(r"^> .*$", body.strip(), flags=re.M)
         answer = chunks[1].strip() if len(chunks) > 1 else ""
         answer = "\n".join(l for l in answer.splitlines() if not l.startswith("_")).strip()
         if answer and answer != "_(skipped)_":
-            out.append((kind, answer))
+            out.append((at, kind, answer))
     return out
+
+
+def todays_answers(cfg: Config, d: date) -> list[tuple[str, str]]:
+    """[(kind, first answer), ...] for that day, oldest first, skips excluded."""
+    return [(kind, answer) for _at, kind, answer in day_answers(cfg, d)]
+
+
+def current_summary(cfg: Config, doubts: Doubts | None, d: date) -> str:
+    """What the "Show summary" menu item shows: today first (the plan, then
+    each answer with its time), then the week so far (week_summary)."""
+    answers = day_answers(cfg, d)
+    lines = [f"Today, {DAY_ABBR[d.weekday()]} {d.day} {d:%b}:"]
+    plan = next((a for _t, k, a in answers if k == "start"), None)
+    if plan:
+        lines.append(f"\u2022 Plan: {snippet(plan, 160)}")
+    for at, kind, answer in answers:
+        if kind != "start":
+            lines.append(f"\u2022 {at} {KIND_LABEL.get(kind, kind)}: {snippet(answer, 120)}")
+    if len(lines) == 1:
+        lines.append("\u2022 Nothing answered yet today.")
+    return "\n".join(lines) + "\n\n" + week_summary(cfg, doubts, d)
 
 
 NOTE_RE = re.compile(r"^_(Ticked off|Added tasks?|Reality check): (.+)_$", re.M)

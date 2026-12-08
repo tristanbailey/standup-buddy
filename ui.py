@@ -12,7 +12,7 @@ import tkinter as tk
 from datetime import datetime, timedelta
 
 import prompts
-from buddy import (KIND_LABEL, week_summary, Config, Doubts, State, append_entry, build_context,
+from buddy import (KIND_LABEL, current_summary, week_summary, Config, Doubts, State, append_entry, build_context,
                    add_tasks, default_park_time, log_event, parse_clock, plain_text, process_answer,
                    ready_to_ask, rename_task, snippet)
 from claude_writer import ClaudeSettings, ClaudeWriter
@@ -120,6 +120,26 @@ class Card:
         self._dismiss = on_escape
         self._show()
         self.box.focus_set()
+
+    # -- something to read, nothing to answer -----------------------------
+    def info(self, text: str, on_close) -> None:
+        self.clear()
+        tk.Label(self.body, text=f"{self.app.cfg.boss}  \u00b7  {datetime.now():%H:%M}",
+                 font=(FONT, 10, "bold"), fg="#666", anchor="w").pack(fill="x")
+        height = min(max(text.count("\n") + 2, 6), 26)
+        box = tk.Text(self.body, width=72, height=height, wrap="word", font=(FONT, 12),
+                      relief="flat", bg="#f3f3f3", padx=8, pady=6)
+        box.insert("1.0", text)
+        box.config(state="disabled")   # read-only, but still selectable for copying
+        box.pack(fill="both", expand=True, pady=(4, 0))
+        row = tk.Frame(self.body)
+        row.pack(fill="x", pady=(12, 2))
+        tk.Button(row, text="Close", width=8, default="active", command=on_close).pack(side="right")
+        self._bind_primary(on_close)
+        self.win.bind("<Return>", lambda _e: on_close())
+        self.win.bind("<Escape>", lambda _e: on_close())
+        self._dismiss = on_close
+        self._show()
 
     # -- the on-my-mind form ----------------------------------------------
     def doubt_form(self, prefill: str, on_done) -> None:
@@ -422,6 +442,18 @@ class App:
         main_stage()
 
     # -- quick capture: python buddy.py mind ----------------------------------
+    # -- "Show summary": today, then the week so far (read-only) --------------
+    def show_summary(self) -> None:
+        if self.busy:
+            return
+        self.busy = True
+        card = Card(self, f"{self.cfg.boss} \u00b7 summary")
+
+        def close() -> None:
+            card.close()
+            self.busy = False
+        card.info(current_summary(self.cfg, self.doubts, datetime.now().date()), close)
+
     def mind(self, on_close=None) -> None:
         self.busy = True
         now = datetime.now()
@@ -513,6 +545,8 @@ class App:
             self.ask_next_now()
         elif cmd == "mind" and not self.busy:
             self.mind()
+        elif cmd == "summary":
+            self.show_summary()
         elif cmd == "pause60":
             self.pause_for(60)
         elif cmd == "resume":
@@ -646,6 +680,7 @@ class StatusStrip:
         m = tk.Menu(self.win, tearoff=0)
         m.add_command(label="Ask me now", command=lambda: self._do(a.ask_next_now))
         m.add_command(label="On my mind\u2026", command=lambda: None if a.busy else a.mind())
+        m.add_command(label="Show summary", command=a.show_summary)
         m.add_separator()
         m.add_command(label="Pause 1 hour", command=lambda: self._do(lambda: a.pause_for(60)))
         if a.state.paused(datetime.now()):
