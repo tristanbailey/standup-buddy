@@ -25,6 +25,35 @@ differently next time.
 
 ---
 
+## T-15: "Show tasks" in the menus (2026-12-08)
+
+**What changed:**
+- `buddy.update_tasks(cfg, now, ticked, new)`: ticks tasks off, adds new ones, and writes a `tasks` journal entry with the usual "Ticked off" / "Added task" notes. Returns the notes, or `[]` when nothing changed (then nothing is written).
+- `buddy.open_file`: opens the list in the default app (`open`, `os.startfile` or `xdg-open`).
+- `Card.task_list`: a checkbox per open task, an "Add a task" field, and Save / Cancel / Open file.
+- "Show tasks" in the tray menu (new `tasks` command) and the strip menu, both calling `App.show_tasks`. `KIND_LABEL` gains `tasks`.
+
+**How I approached it:**
+- Tristan wanted the list editable enough to mark things done, and asked to keep triage (Sam going through it with you) as a separate task, T-16, to compare the two.
+- `tick_task` and `add_tasks` already existed for answers, so the new logic is the small wrapper that also writes the journal note. That keeps the card consistent with the rest of the app: a task ticked here counts in the week summary like one ticked by answering Sam.
+
+**Decisions:**
+- **Changes apply on Save, not on each click.** A mis-click can be undone before it touches the file, and there's no "untick" path to write.
+- **One add field, not many.** Enter saves; for bigger edits there's "Open file".
+- **Uses today's list**: `tasks.md` on work days, `personal.md` at weekends, created if missing (`ensure_tasks_file`).
+- **Long lists scroll**: the checkboxes sit inside a `Text` widget, which scrolls without the usual canvas plumbing. The card shows 16 rows before a scrollbar appears.
+- **Not logged as a check-in**, like the summary.
+
+**Checked:**
+- New unit test: ticking a real task and ignoring a missing one, adding one while dropping a blank, the journal note feeding the week summary, and that "nothing changed" writes nothing.
+- Restarted the background app and sent `tasks` through the command file: it was taken and the log has no errors. I couldn't see the screen, so the card's look and the Open file button were left for Tristan to check.
+
+**Reflection:** the earlier choice to route everything through `process_answer`-style notes paid off: the new card needed no new journal format.
+
+**Follow-ups:** T-16 (triage) to compare against this. If ticked items should be undoable later, an "untick" helper would be needed.
+
+---
+
 ## T-14: "Show summary" in the menus (2026-12-08)
 
 **What changed:**

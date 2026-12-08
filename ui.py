@@ -12,7 +12,7 @@ import tkinter as tk
 from datetime import datetime, timedelta
 
 import prompts
-from buddy import (KIND_LABEL, current_summary, week_summary, Config, Doubts, State, append_entry, build_context,
+from buddy import (KIND_LABEL, current_summary, open_file, open_tasks, update_tasks, week_summary, Config, Doubts, State, append_entry, build_context,
                    add_tasks, default_park_time, log_event, parse_clock, plain_text, process_answer,
                    ready_to_ask, rename_task, snippet)
 from claude_writer import ClaudeSettings, ClaudeWriter
@@ -20,7 +20,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from buddy import BreakSignals, cancel_rest_of_day, next_checkin, repo_heads, take_commands
+from buddy import BreakSignals, cancel_rest_of_day, ensure_tasks_file, next_checkin, repo_heads, take_commands
 from idle import frontmost_app, idle_seconds
 
 FONT = "TkDefaultFont"
@@ -140,6 +140,53 @@ class Card:
         self.win.bind("<Escape>", lambda _e: on_close())
         self._dismiss = on_close
         self._show()
+
+    # -- the task list, to tick off and add to ----------------------------
+    def task_list(self, title: str, tasks: list[str], on_save, on_open, on_cancel) -> None:
+        """on_save(ticked, new): the ticked tasks and the new task (or "")."""
+        self.clear()
+        tk.Label(self.body, text=title, font=(FONT, 13), anchor="w").pack(fill="x")
+        checks: list[tuple[str, tk.IntVar]] = []
+        if tasks:
+            frame = tk.Frame(self.body)
+            frame.pack(fill="both", expand=True, pady=(6, 0))
+            # A Text holding the checkboxes scrolls a long list without a canvas.
+            view = tk.Text(frame, width=64, height=min(len(tasks), 16), wrap="none",
+                           relief="flat", cursor="arrow", bg=self.win.cget("bg"))
+            if len(tasks) > 16:
+                bar = tk.Scrollbar(frame, command=view.yview)
+                view.config(yscrollcommand=bar.set)
+                bar.pack(side="right", fill="y")
+            view.pack(side="left", fill="both", expand=True)
+            for t in tasks:
+                var = tk.IntVar(value=0)
+                cb = tk.Checkbutton(view, text=t, variable=var, anchor="w", font=(FONT, 12),
+                                    bg=self.win.cget("bg"), wraplength=560, justify="left")
+                view.window_create("end", window=cb)
+                view.insert("end", "\n")
+                checks.append((t, var))
+            view.config(state="disabled")
+        else:
+            tk.Label(self.body, text="Nothing open. Add one below.", fg="#666",
+                     anchor="w").pack(fill="x", pady=(6, 0))
+        tk.Label(self.body, text="Add a task:", fg="#666", anchor="w").pack(fill="x", pady=(10, 0))
+        entry = tk.Entry(self.body, width=62, font=(FONT, 12))
+        entry.pack(fill="x", pady=(2, 0))
+
+        def save() -> None:
+            on_save([t for t, v in checks if v.get()], entry.get().strip())
+
+        row = tk.Frame(self.body)
+        row.pack(fill="x", pady=(12, 2))
+        tk.Button(row, text="Save", width=8, default="active", command=save).pack(side="right")
+        tk.Button(row, text="Cancel", command=on_cancel).pack(side="right", padx=6)
+        tk.Button(row, text="Open file", command=on_open).pack(side="left")
+        self._bind_primary(save)
+        entry.bind("<Return>", lambda _e: save())
+        self.win.bind("<Escape>", lambda _e: on_cancel())
+        self._dismiss = on_cancel
+        self._show()
+        entry.focus_set()
 
     # -- the on-my-mind form ----------------------------------------------
     def doubt_form(self, prefill: str, on_done) -> None:
@@ -454,6 +501,26 @@ class App:
             self.busy = False
         card.info(current_summary(self.cfg, self.doubts, datetime.now().date()), close)
 
+    # -- "Show tasks": tick off and add, saved together ----------------------
+    def show_tasks(self) -> None:
+        if self.busy:
+            return
+        self.busy = True
+        cfg = self.cfg   # tasks.md, or personal.md at weekends
+        ensure_tasks_file(cfg)
+        card = Card(self, f"{cfg.boss} \u00b7 tasks")
+
+        def close() -> None:
+            card.close()
+            self.busy = False
+
+        def save(ticked: list[str], new: str) -> None:
+            update_tasks(cfg, datetime.now(), ticked, [new] if new else [])
+            close()
+
+        card.task_list(f"Open tasks in {cfg.tasks_file.name}  \u00b7  tick what's done",
+                       open_tasks(cfg), save, lambda: open_file(cfg.tasks_file), close)
+
     def mind(self, on_close=None) -> None:
         self.busy = True
         now = datetime.now()
@@ -547,6 +614,8 @@ class App:
             self.mind()
         elif cmd == "summary":
             self.show_summary()
+        elif cmd == "tasks":
+            self.show_tasks()
         elif cmd == "pause60":
             self.pause_for(60)
         elif cmd == "resume":
@@ -681,6 +750,7 @@ class StatusStrip:
         m.add_command(label="Ask me now", command=lambda: self._do(a.ask_next_now))
         m.add_command(label="On my mind\u2026", command=lambda: None if a.busy else a.mind())
         m.add_command(label="Show summary", command=a.show_summary)
+        m.add_command(label="Show tasks", command=a.show_tasks)
         m.add_separator()
         m.add_command(label="Pause 1 hour", command=lambda: self._do(lambda: a.pause_for(60)))
         if a.state.paused(datetime.now()):

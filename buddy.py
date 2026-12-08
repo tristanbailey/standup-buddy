@@ -18,8 +18,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import random
 import re
+import subprocess
 import sys
 import tomllib
 from dataclasses import dataclass, field, replace
@@ -33,7 +35,8 @@ HERE = Path(__file__).resolve().parent
 KINDS = list(prompts.QUESTIONS)
 KIND_LABEL = {"start": "kick-off", "checkin": "check-in", "later": "what's next",
               "progress": "progress", "wrapup": "wrap-up", "review": "end of day",
-              "mind": "on your mind", "weekly": "week review", "parked": "parked thought"}
+              "mind": "on your mind", "weekly": "week review", "parked": "parked thought",
+              "tasks": "task list"}
 DAY_ABBR = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 
 
@@ -297,7 +300,7 @@ def next_checkin(schedule: list[dict], now: datetime, paused_until: str | None =
     return f"Next: {KIND_LABEL[nxt['kind']]} {when}{extra}"
 
 
-COMMANDS = ("ask_now", "mind", "summary", "pause60", "resume", "done")
+COMMANDS = ("ask_now", "mind", "summary", "tasks", "pause60", "resume", "done")
 
 
 def send_command(path: Path, cmd: str) -> None:
@@ -707,6 +710,35 @@ def add_tasks(cfg: Config, items: list[str]) -> None:
     existing = cfg.tasks_file.read_text(encoding="utf-8")
     existing = existing.rstrip("\n") + "\n" + "".join(f"- [ ] {t}\n" for t in items)
     cfg.tasks_file.write_text(existing, encoding="utf-8")
+
+
+def update_tasks(cfg: Config, now: datetime, ticked: list[str], new: list[str]) -> list[str]:
+    """Save edits from the "Show tasks" card: tick off, add, and note both in
+    the journal in the usual form, so the week summary counts them.
+    Returns the notes written ([] if nothing changed)."""
+    notes = [f"Ticked off: {t}" for t in ticked if tick_task(cfg, t)]
+    new = [t.strip() for t in new if t.strip()]
+    if new:
+        add_tasks(cfg, new)
+        notes.append("Added task" + ("s" if len(new) > 1 else "") + ": "
+                     + ", ".join(f"\u201c{t}\u201d" for t in new))
+    if notes:
+        append_entry(cfg, now, "tasks", [], notes)
+    return notes
+
+
+def open_file(path: Path) -> bool:
+    """Open a file in the default app for it (your editor for .md)."""
+    try:
+        if sys.platform == "darwin":
+            subprocess.Popen(["open", str(path)])
+        elif sys.platform == "win32":
+            os.startfile(str(path))  # type: ignore[attr-defined]
+        else:
+            subprocess.Popen(["xdg-open", str(path)])
+        return True
+    except OSError:
+        return False
 
 
 DONE_RE = re.compile(r"^\s*(y|yes|yep|yeah|yup|done|finished|complete|completed|shipped|landed|it did)\b", re.I)

@@ -100,11 +100,11 @@ Format: `- [ ] T-NN: what it is (requirement IDs)`
 - [x] T-09: Show the next check-in time on screen: a small always-on-top status strip with a quick menu, since a real tray icon isn't possible with the standard library (see T-13) (R3)
 - [x] T-13: A real menu-bar / tray icon as an optional extra (`rumps` on macOS, `pystray` + `pillow` elsewhere), falling back to the status strip (R3, R12)
 - [x] T-14: "Show summary" in the menu-bar and strip menus: a read-only card with today's plan and answers, then the week so far (`week_summary`), for the current mode (R3, R9)
+- [x] T-15: "Show tasks" in the menu-bar and strip menus: a card listing open tasks from today's list (`tasks.md`, or `personal.md` at weekends): tick items, add one, or open the file; saved together (R3, R10)
 - [x] T-10: Weekend mode: a separate set of prompts and windows for personal tasks on Saturday and Sunday, with its own tone and task list (R1, R5, R6, R10, R14)
 - [x] T-11: Explore how Claude might write the prompts; built a prototype that writes the next question ahead through the Claude Code CLI, one conversation per day (R6, R12, R13)
 
 ### To do
 
-- [ ] T-15: "Show tasks" in the menu-bar and strip menus: a card listing open tasks from today's list (`tasks.md`, or `personal.md` at weekends) where you can tick items, add one, or open the file (R3, R10)
 - [ ] T-16: Task triage: Sam walks you through the open list one item at a time (done / still on / drop / reword), to compare with just showing the list (T-15) and see which gets more tidying done (R3, R10)
 - [ ] T-05: Optional LLM mode: run the T-11 prototype with `ab_split = 0.5` for two weeks, compare skips, snoozes and plans-with-a-when against templates, then keep, tune or drop it (R6, R13)

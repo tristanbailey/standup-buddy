@@ -35,6 +35,15 @@ class BuddyTest(unittest.TestCase):
         self.assertIn("Nothing answered yet today.", empty)
         self.assertIn("summary", buddy.COMMANDS)
 
+    def test_update_tasks_ticks_adds_and_notes_it(self):
+        now = datetime(2026, 12, 3, 15, 0)
+        notes = buddy.update_tasks(self.cfg, now, ["Draft proposal", "Not a task"], ["Book dentist", " "])
+        self.assertEqual(notes, ["Ticked off: Draft proposal", "Added task: \u201cBook dentist\u201d"])
+        self.assertEqual(buddy.open_tasks(self.cfg), ["Book dentist"])
+        self.assertIn("Draft proposal", buddy.week_summary(self.cfg, None, now.date()))
+        self.assertEqual(buddy.update_tasks(self.cfg, now, [], [""]), [])   # nothing to save
+        self.assertIn("tasks", buddy.COMMANDS)
+
     def test_schedule_respects_windows_and_gap(self):
         for seed in range(50):
             day = datetime(2026, 12, 4).date()  # Friday
