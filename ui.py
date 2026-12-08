@@ -12,7 +12,7 @@ import tkinter as tk
 from datetime import datetime, timedelta
 
 import prompts
-from buddy import (KIND_LABEL, current_summary, open_file, open_tasks, update_tasks, week_summary, Config, Doubts, State, append_entry, build_context,
+from buddy import (KIND_LABEL, current_summary, new_task_lines, open_file, open_tasks, update_tasks, week_summary, Config, Doubts, State, append_entry, build_context,
                    add_tasks, default_park_time, log_event, parse_clock, plain_text, process_answer,
                    ready_to_ask, rename_task, snippet)
 from claude_writer import ClaudeSettings, ClaudeWriter
@@ -53,7 +53,7 @@ class Card:
         self._dismiss = None
         for w in self.body.winfo_children():
             w.destroy()
-        for seq in ("<Control-Return>", "<Command-Return>", "<Escape>"):
+        for seq in ("<Control-Return>", "<Command-Return>", "<Escape>", "<MouseWheel>"):
             try:
                 self.win.unbind(seq)
             except tk.TclError:
@@ -142,51 +142,67 @@ class Card:
         self._show()
 
     # -- the task list, to tick off and add to ----------------------------
-    def task_list(self, title: str, tasks: list[str], on_save, on_open, on_cancel) -> None:
-        """on_save(ticked, new): the ticked tasks and the new task (or "")."""
+    def task_list(self, title: str, tasks: list[str], on_save, on_open, on_close,
+                  saved: str = "") -> None:
+        """on_save(ticked, text): the ticked tasks and the add box's text.
+        The card stays open after Save (redrawn by the caller) until Close."""
         self.clear()
+        bg = self.win.cget("bg")
         tk.Label(self.body, text=title, font=(FONT, 13), anchor="w").pack(fill="x")
+        if saved:
+            tk.Label(self.body, text=saved, fg="#2a7a2a", anchor="w").pack(fill="x")
         checks: list[tuple[str, tk.IntVar]] = []
         if tasks:
+            # A scrolling list: a canvas holding a frame of checkboxes, as tall
+            # as the list needs, up to about half the screen.
             frame = tk.Frame(self.body)
             frame.pack(fill="both", expand=True, pady=(6, 0))
-            # A Text holding the checkboxes scrolls a long list without a canvas.
-            view = tk.Text(frame, width=64, height=min(len(tasks), 16), wrap="none",
-                           relief="flat", cursor="arrow", bg=self.win.cget("bg"))
-            if len(tasks) > 16:
-                bar = tk.Scrollbar(frame, command=view.yview)
-                view.config(yscrollcommand=bar.set)
-                bar.pack(side="right", fill="y")
-            view.pack(side="left", fill="both", expand=True)
+            canvas = tk.Canvas(frame, width=600, highlightthickness=0, bg=bg)
+            inner = tk.Frame(canvas, bg=bg)
+            canvas.create_window((0, 0), window=inner, anchor="nw")
             for t in tasks:
                 var = tk.IntVar(value=0)
-                cb = tk.Checkbutton(view, text=t, variable=var, anchor="w", font=(FONT, 12),
-                                    bg=self.win.cget("bg"), wraplength=560, justify="left")
-                view.window_create("end", window=cb)
-                view.insert("end", "\n")
+                tk.Checkbutton(inner, text=t, variable=var, anchor="w", font=(FONT, 12), bg=bg,
+                               wraplength=570, justify="left").pack(fill="x", anchor="w")
                 checks.append((t, var))
-            view.config(state="disabled")
+            inner.update_idletasks()
+            need = inner.winfo_reqheight()
+            room = int(self.win.winfo_screenheight() * 0.5)
+            canvas.config(height=min(need, room), scrollregion=(0, 0, 600, need))
+            if need > room:
+                bar = tk.Scrollbar(frame, command=canvas.yview)
+                canvas.config(yscrollcommand=bar.set)
+                bar.pack(side="right", fill="y")
+
+                def wheel(e) -> None:
+                    step = -e.delta if sys.platform == "darwin" else -e.delta // 120
+                    canvas.yview_scroll(step, "units")
+                self.win.bind("<MouseWheel>", wheel)
+            canvas.pack(side="left", fill="both", expand=True)
         else:
-            tk.Label(self.body, text="Nothing open. Add one below.", fg="#666",
+            tk.Label(self.body, text="Nothing open. Add some below.", fg="#666",
                      anchor="w").pack(fill="x", pady=(6, 0))
-        tk.Label(self.body, text="Add a task:", fg="#666", anchor="w").pack(fill="x", pady=(10, 0))
-        entry = tk.Entry(self.body, width=62, font=(FONT, 12))
-        entry.pack(fill="x", pady=(2, 0))
+        tk.Label(self.body, text="Add tasks, one per line:", fg="#666",
+                 anchor="w").pack(fill="x", pady=(10, 0))
+        self.box = tk.Text(self.body, width=62, height=4, wrap="word", font=(FONT, 12),
+                           relief="solid", borderwidth=1)
+        self.box.pack(fill="x", pady=(2, 0))
+        tk.Label(self.body, text="Ctrl/\u2318+Enter to save  \u00b7  a leading + is fine, like in answers",
+                 fg="#888", font=(FONT, 9), anchor="w").pack(fill="x", pady=(4, 0))
 
         def save() -> None:
-            on_save([t for t, v in checks if v.get()], entry.get().strip())
+            on_save([t for t, v in checks if v.get()], self.text())
 
         row = tk.Frame(self.body)
         row.pack(fill="x", pady=(12, 2))
         tk.Button(row, text="Save", width=8, default="active", command=save).pack(side="right")
-        tk.Button(row, text="Cancel", command=on_cancel).pack(side="right", padx=6)
+        tk.Button(row, text="Close", command=on_close).pack(side="right", padx=6)
         tk.Button(row, text="Open file", command=on_open).pack(side="left")
         self._bind_primary(save)
-        entry.bind("<Return>", lambda _e: save())
-        self.win.bind("<Escape>", lambda _e: on_cancel())
-        self._dismiss = on_cancel
+        self.win.bind("<Escape>", lambda _e: on_close())
+        self._dismiss = on_close
         self._show()
-        entry.focus_set()
+        self.box.focus_set()
 
     # -- the on-my-mind form ----------------------------------------------
     def doubt_form(self, prefill: str, on_done) -> None:
@@ -501,7 +517,7 @@ class App:
             self.busy = False
         card.info(current_summary(self.cfg, self.doubts, datetime.now().date()), close)
 
-    # -- "Show tasks": tick off and add, saved together ----------------------
+    # -- "Show tasks": tick off and add; stays open until Close --------------
     def show_tasks(self) -> None:
         if self.busy:
             return
@@ -514,12 +530,14 @@ class App:
             card.close()
             self.busy = False
 
-        def save(ticked: list[str], new: str) -> None:
-            update_tasks(cfg, datetime.now(), ticked, [new] if new else [])
-            close()
+        def save(ticked: list[str], text: str) -> None:
+            notes = update_tasks(cfg, datetime.now(), ticked, new_task_lines(cfg, text))
+            draw("Saved: " + "; ".join(notes) if notes else "")
 
-        card.task_list(f"Open tasks in {cfg.tasks_file.name}  \u00b7  tick what's done",
-                       open_tasks(cfg), save, lambda: open_file(cfg.tasks_file), close)
+        def draw(saved: str = "") -> None:
+            card.task_list(f"Open tasks in {cfg.tasks_file.name}  \u00b7  tick what's done",
+                           open_tasks(cfg), save, lambda: open_file(cfg.tasks_file), close, saved)
+        draw()
 
     def mind(self, on_close=None) -> None:
         self.busy = True

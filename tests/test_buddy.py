@@ -44,6 +44,10 @@ class BuddyTest(unittest.TestCase):
         self.assertEqual(buddy.update_tasks(self.cfg, now, [], [""]), [])   # nothing to save
         self.assertIn("tasks", buddy.COMMANDS)
 
+    def test_new_task_lines_from_the_task_box(self):
+        text = "+ need to call Jo\nBook dentist\n\n+   \nDraft proposal\nbook dentist\n"
+        self.assertEqual(buddy.new_task_lines(self.cfg, text), ["Call Jo", "Book dentist"])
+
     def test_schedule_respects_windows_and_gap(self):
         for seed in range(50):
             day = datetime(2026, 12, 4).date()  # Friday

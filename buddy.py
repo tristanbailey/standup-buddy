@@ -727,6 +727,23 @@ def update_tasks(cfg: Config, now: datetime, ticked: list[str], new: list[str]) 
     return notes
 
 
+def new_task_lines(cfg: Config, text: str) -> list[str]:
+    """Tasks typed into the "Show tasks" box: one per line, with or without
+    the leading + used in answers, reworded the same way ("need to call Jo"
+    becomes "Call Jo"). Lines already on the open list are left out."""
+    have = {t.lower() for t in open_tasks(cfg)}
+    out = []
+    for line in text.splitlines():
+        item = line.strip().lstrip("+").strip()
+        if not item:
+            continue
+        clean, _still_neg = prompts.positive(item)
+        if clean.lower() not in have:
+            have.add(clean.lower())
+            out.append(clean)
+    return out
+
+
 def open_file(path: Path) -> bool:
     """Open a file in the default app for it (your editor for .md)."""
     try:

@@ -40,8 +40,9 @@ differently next time.
 **Decisions:**
 - **Changes apply on Save, not on each click.** A mis-click can be undone before it touches the file, and there's no "untick" path to write.
 - **One add field, not many.** Enter saves; for bigger edits there's "Open file".
+  - *Revised the same day after Tristan tried it:* the list was too short and the single field meant reopening the card for each task. Now the list is a canvas as tall as it needs, up to half the screen, then it scrolls (wheel too). The add box takes many lines, a leading + optional, reworded like + lines in answers and de-duplicated against the list (`new_task_lines`). Save applies, shows what was saved and redraws the list; the card stays until Close.
 - **Uses today's list**: `tasks.md` on work days, `personal.md` at weekends, created if missing (`ensure_tasks_file`).
-- **Long lists scroll**: the checkboxes sit inside a `Text` widget, which scrolls without the usual canvas plumbing. The card shows 16 rows before a scrollbar appears.
+- **Long lists scroll**: first a `Text` holding 16 rows, which turned out shorter than it looked, since a checkbox is taller than a text line; replaced by the canvas above.
 - **Not logged as a check-in**, like the summary.
 
 **Checked:**
